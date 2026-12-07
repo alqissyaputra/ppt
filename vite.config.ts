@@ -4,8 +4,20 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  const githubRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  const base =
+    command === 'serve'
+      ? '/'
+      : process.env.VITE_BASE_PATH ||
+        (process.env.GITHUB_ACTIONS === 'true' &&
+        githubRepo &&
+        !githubRepo.endsWith('.github.io')
+          ? `/${githubRepo}/`
+          : './');
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -24,6 +36,12 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          // Salin index.html ke 404.html agar rute SPA tetap berjalan di GitHub Pages
+          const indexHtml = path.resolve(distDir, 'index.html');
+          const fallback404 = path.resolve(distDir, '404.html');
+          if (fs.existsSync(indexHtml)) {
+            fs.copyFileSync(indexHtml, fallback404);
           }
         },
       },

@@ -142,54 +142,111 @@ export function GalleryPage() {
         </div>
       </div>
 
-      {/* Tab Filter Kategori Interaktif */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setCategorySlug('semua');
-            setPage(1);
-          }}
-          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-            categorySlug === 'semua'
-              ? 'bg-[var(--color-primary)] text-white'
-              : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-          }`}
-        >
-          Semua Kategori
-        </button>
-        {categories.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => {
-              setCategorySlug(cat.slug);
-              setPage(1);
-            }}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-              categorySlug === cat.slug
-                ? 'bg-[var(--color-primary)] text-white'
-                : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            {cat.name}
-          </button>
-        ))}
+      {/* Tab Filter Kategori Utama & Sub Kategori Interaktif */}
+      {(() => {
+        const topCategories = categories.filter((c) => !c.parent_id);
+        const activeCat = categories.find((c) => c.slug === categorySlug);
+        const activeParent = activeCat?.parent_id
+          ? categories.find((c) => c.id === activeCat.parent_id)
+          : activeCat;
+        const activeSubs = activeParent
+          ? categories.filter((c) => c.parent_id === activeParent.id)
+          : [];
 
-        {tagSlug ? (
-          <button
-            type="button"
-            onClick={() => {
-              setTagSlug('');
-              navigate('/galeri');
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-primary)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)]"
-          >
-            <span>Tag: {tagSlug}</span>
-            <X className="w-3.5 h-3.5" />
-          </button>
-        ) : null}
-      </div>
+        return (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCategorySlug('semua');
+                  setPage(1);
+                }}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  categorySlug === 'semua'
+                    ? 'bg-[var(--color-primary)] text-white'
+                    : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                }`}
+              >
+                Semua Kategori
+              </button>
+              {topCategories.map((cat) => {
+                const isSelected = activeParent?.id === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setCategorySlug(cat.slug);
+                      setPage(1);
+                    }}
+                    className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-[var(--color-primary)] text-white'
+                        : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+
+              {tagSlug ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTagSlug('');
+                    navigate('/galeri');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-primary)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)]"
+                >
+                  <span>Tag: {tagSlug}</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            {activeParent && activeSubs.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 pl-1">
+                <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                  Sub {activeParent.name}:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategorySlug(activeParent.slug);
+                    setPage(1);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    categorySlug === activeParent.slug
+                      ? 'bg-[var(--color-surface-muted)] border border-[var(--color-primary)] text-[var(--color-primary)]'
+                      : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  Semua {activeParent.name}
+                </button>
+                {activeSubs.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => {
+                      setCategorySlug(sub.slug);
+                      setPage(1);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      categorySlug === sub.slug
+                        ? 'bg-[var(--color-surface-muted)] border border-[var(--color-primary)] text-[var(--color-primary)]'
+                        : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                    }`}
+                  >
+                    {sub.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      })()}
 
       {/* Status Error */}
       {errorMsg ? (

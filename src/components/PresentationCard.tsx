@@ -82,7 +82,11 @@ export function PresentationCard({ item, onFavoriteChanged }: PresentationCardPr
       {/* Konten Kartu: Zero-Pill Metadata (teks bersih dengan pemisah ·) */}
       <div className="p-5 space-y-2.5">
         <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
-          <span className="font-medium text-[var(--color-primary)]">{item.category_name}</span>
+          <span className="font-medium text-[var(--color-primary)] truncate">
+            {item.parent_category_name
+              ? `${item.parent_category_name} / ${item.category_name}`
+              : item.category_name}
+          </span>
           <span aria-hidden="true">&middot;</span>
           <span className="tabular-nums">
             {item.source_type === 'google_slides' ? 'Google Slides' : `${item.slide_count} slide`}

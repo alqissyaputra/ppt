@@ -189,36 +189,117 @@ router.delete('/users/:id', (req: AuthenticatedRequest, res) => {
   res.json({ message: 'Pengguna dan seluruh presentasinya berhasil dihapus.' });
 });
 
-// 3. Kelola PPT (lihat semua, moderasi, tandai unggulan, edit, hapus)
+// 3. Kelola PPT (lihat semua dengan filter lengkap + data pratinjau, moderasi, tandai unggulan, edit, hapus)
 router.get('/presentations', (req, res) => {
   const q = String(req.query.q || '').trim();
   const status = String(req.query.status || '').trim();
+  const visibility = String(req.query.visibility || '').trim();
+  const sourceType = String(req.query.source_type || '').trim();
+  const featured = String(req.query.featured || '').trim();
+  const categoryId = Number(req.query.category_id) || 0;
+  const dateRange = String(req.query.date_range || '').trim();
+  const dateFrom = String(req.query.from || '').trim();
+  const dateTo = String(req.query.to || '').trim();
+  const sort = String(req.query.sort || 'newest').trim();
 
   const clauses: string[] = [];
-  const params: string[] = [];
+  const params: Array<string | number> = [];
+
   if (q) {
-    clauses.push('(p.title LIKE ? OR u.name LIKE ?)');
-    params.push(`%${q}%`, `%${q}%`);
+    clauses.push('(p.title LIKE ? OR p.description LIKE ? OR u.name LIKE ? OR u.email LIKE ? OR c.name LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like, like);
   }
   if (status && ['approved', 'pending', 'rejected'].includes(status)) {
     clauses.push('p.moderation_status = ?');
     params.push(status);
   }
+  if (visibility && ['public', 'private'].includes(visibility)) {
+    clauses.push('p.visibility = ?');
+    params.push(visibility);
+  }
+  if (sourceType && ['upload', 'google_slides'].includes(sourceType)) {
+    clauses.push('p.source_type = ?');
+    params.push(sourceType);
+  }
+  if (featured === '1') {
+    clauses.push('p.is_featured = 1');
+  } else if (featured === '0') {
+    clauses.push('p.is_featured = 0');
+  }
+  if (categoryId > 0) {
+    clauses.push('(p.category_id = ? OR c.parent_id = ?)');
+    params.push(categoryId, categoryId);
+  }
+
+  if (dateRange === 'today') {
+    clauses.push("date(p.created_at) = date('now')");
+  } else if (dateRange === '7d') {
+    clauses.push("p.created_at >= datetime('now', '-7 days')");
+  } else if (dateRange === '30d') {
+    clauses.push("p.created_at >= datetime('now', '-30 days')");
+  } else {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+      clauses.push('date(p.created_at) >= date(?)');
+      params.push(dateFrom);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+      clauses.push('date(p.created_at) <= date(?)');
+      params.push(dateTo);
+    }
+  }
+
+  let orderBy = 'p.created_at DESC';
+  if (sort === 'oldest') {
+    orderBy = 'p.created_at ASC';
+  } else if (sort === 'downloaded') {
+    orderBy = 'p.download_count DESC, p.created_at DESC';
+  } else if (sort === 'popular') {
+    orderBy = 'p.view_count DESC, p.created_at DESC';
+  }
+
   const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
 
-  const presentations = db
+  const rows = db
     .prepare(
-      `SELECT p.id, p.title, p.slug, p.description, p.category_id, p.file_name, p.file_size,
-              p.thumbnail_path, p.slide_count, p.visibility, p.moderation_status, p.is_featured,
-              p.view_count, p.download_count, p.created_at,
-              u.name as author_name, c.name as category_name
+      `SELECT p.id, p.user_id, p.title, p.slug, p.description, p.category_id,
+              p.source_type, p.external_url, p.embed_url,
+              p.file_name, p.file_size, p.thumbnail_path, p.pdf_preview_path,
+              p.slides_json, p.slide_count, p.visibility, p.moderation_status, p.is_featured,
+              p.view_count, p.download_count, p.created_at, p.updated_at,
+              u.name as author_name, u.email as author_email,
+              c.name as category_name, c.slug as category_slug,
+              pc.name as parent_category_name
        FROM presentations p
        JOIN users u ON u.id = p.user_id
        JOIN categories c ON c.id = p.category_id
+       LEFT JOIN categories pc ON pc.id = c.parent_id
        ${whereSql}
-       ORDER BY p.created_at DESC`
+       ORDER BY ${orderBy}`
     )
-    .all(...params);
+    .all(...params) as Array<Record<string, unknown>>;
+
+  const getTags = db.prepare(`
+    SELECT t.id, t.name, t.slug
+    FROM tags t
+    JOIN presentation_tags pt ON pt.tag_id = t.id
+    WHERE pt.presentation_id = ?
+  `);
+
+  const presentations = rows.map((row) => {
+    let slides = [];
+    try {
+      slides = row.slides_json ? JSON.parse(String(row.slides_json)) : [];
+    } catch {
+      slides = [];
+    }
+    const { slides_json: _omitted, ...rest } = row;
+    return {
+      ...rest,
+      slides,
+      tags: getTags.all(Number(row.id)),
+    };
+  });
 
   res.json({ presentations });
 });
@@ -275,9 +356,11 @@ router.delete('/presentations/:id', (req, res) => {
   }
   db.prepare('DELETE FROM presentations WHERE id = ?').run(id);
 
-  const diskFile = path.resolve(PATHS.UPLOADS_DIR, path.basename(existing.file_path));
-  if (diskFile.startsWith(PATHS.UPLOADS_DIR + path.sep) && fs.existsSync(diskFile)) {
-    fs.unlinkSync(diskFile);
+  if (existing.file_path) {
+    const diskFile = path.resolve(PATHS.UPLOADS_DIR, path.basename(existing.file_path));
+    if (diskFile.startsWith(PATHS.UPLOADS_DIR + path.sep) && fs.existsSync(diskFile)) {
+      fs.unlinkSync(diskFile);
+    }
   }
   if (existing.thumbnail_path?.startsWith('/api/media/thumbnails/')) {
     const thumbFile = path.resolve(PATHS.THUMBNAILS_DIR, path.basename(existing.thumbnail_path));
@@ -285,18 +368,27 @@ router.delete('/presentations/:id', (req, res) => {
       fs.unlinkSync(thumbFile);
     }
   }
+  if (existing.pdf_preview_path?.startsWith('/api/media/previews/')) {
+    const pdfFile = path.resolve(PATHS.PREVIEWS_DIR, path.basename(existing.pdf_preview_path));
+    if (pdfFile.startsWith(PATHS.PREVIEWS_DIR + path.sep) && fs.existsSync(pdfFile)) {
+      fs.unlinkSync(pdfFile);
+    }
+  }
   res.json({ message: 'Presentasi berhasil dihapus permanen.' });
 });
 
-// 4. Kelola Kategori
+// 4. Kelola Kategori & Sub Kategori
 router.get('/categories', (_req, res) => {
   const categories = db
     .prepare(
-      `SELECT c.*, COUNT(p.id) as presentation_count
+      `SELECT c.*, pc.name as parent_name,
+              COUNT(DISTINCT p.id) as presentation_count,
+              (SELECT COUNT(*) FROM categories sub WHERE sub.parent_id = c.id) as subcategory_count
        FROM categories c
+       LEFT JOIN categories pc ON pc.id = c.parent_id
        LEFT JOIN presentations p ON p.category_id = c.id
        GROUP BY c.id
-       ORDER BY c.sort_order ASC, c.name ASC`
+       ORDER BY COALESCE(c.parent_id, c.id) ASC, CASE WHEN c.parent_id IS NULL THEN 0 ELSE 1 END ASC, c.sort_order ASC, c.name ASC`
     )
     .all();
   res.json({ categories });
@@ -305,23 +397,56 @@ router.get('/categories', (_req, res) => {
 router.post('/categories', (req, res) => {
   const name = String(req.body?.name || '').trim();
   const description = String(req.body?.description || '').trim();
+  const rawParentId = req.body?.parent_id;
+  const parentId =
+    rawParentId === null || rawParentId === undefined || rawParentId === '' || Number(rawParentId) <= 0
+      ? null
+      : Number(rawParentId);
+
   if (name.length < 2 || name.length > 60) {
     res.status(400).json({ error: 'Nama kategori harus antara 2 hingga 60 karakter.' });
     return;
   }
+
+  if (parentId !== null) {
+    const parentRow = db
+      .prepare('SELECT id, parent_id FROM categories WHERE id = ?')
+      .get(parentId) as { id: number; parent_id: number | null } | undefined;
+    if (!parentRow) {
+      res.status(400).json({ error: 'Kategori induk yang dipilih tidak ditemukan.' });
+      return;
+    }
+    if (parentRow.parent_id !== null) {
+      res.status(400).json({ error: 'Sub kategori hanya dapat dibuat di bawah kategori utama.' });
+      return;
+    }
+  }
+
   const slug = slugify(name);
-  const dup = db.prepare('SELECT id FROM categories WHERE slug = ? OR LOWER(name) = LOWER(?)').get(slug, name);
-  if (dup) {
-    res.status(409).json({ error: 'Kategori dengan nama tersebut sudah ada.' });
+  if (!slug) {
+    res.status(400).json({ error: 'Nama kategori tidak valid.' });
     return;
   }
+  const dup = db
+    .prepare('SELECT id FROM categories WHERE slug = ? OR LOWER(name) = LOWER(?)')
+    .get(slug, name);
+  if (dup) {
+    res.status(409).json({ error: 'Kategori atau sub kategori dengan nama tersebut sudah ada.' });
+    return;
+  }
+
   const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) as maxOrder FROM categories').get() as {
     maxOrder: number;
   };
   const info = db
-    .prepare('INSERT INTO categories (name, slug, description, sort_order) VALUES (?, ?, ?, ?)')
-    .run(name, slug, description || null, maxOrder.maxOrder + 1);
-  res.status(201).json({ id: Number(info.lastInsertRowid), message: 'Kategori baru ditambahkan.' });
+    .prepare(
+      'INSERT INTO categories (name, slug, description, parent_id, sort_order) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(name, slug, description || null, parentId, maxOrder.maxOrder + 1);
+  res.status(201).json({
+    id: Number(info.lastInsertRowid),
+    message: parentId ? 'Sub kategori baru ditambahkan.' : 'Kategori utama baru ditambahkan.',
+  });
 });
 
 router.put('/categories/reorder', (req, res) => {
@@ -335,24 +460,89 @@ router.put('/categories/reorder', (req, res) => {
 
 router.put('/categories/:id', (req, res) => {
   const id = Number(req.params.id);
-  const name = String(req.body?.name || '').trim();
-  const description = String(req.body?.description || '').trim();
-  if (name.length < 2) {
-    res.status(400).json({ error: 'Nama kategori minimal 2 karakter.' });
+  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Kategori tidak ditemukan.' });
     return;
   }
+
+  const name = String(req.body?.name || '').trim();
+  const description = String(req.body?.description || '').trim();
+  const hasParentField = req.body && Object.prototype.hasOwnProperty.call(req.body, 'parent_id');
+  const rawParentId = req.body?.parent_id;
+  const parentId =
+    !hasParentField || rawParentId === null || rawParentId === undefined || rawParentId === '' || Number(rawParentId) <= 0
+      ? null
+      : Number(rawParentId);
+
+  if (name.length < 2 || name.length > 60) {
+    res.status(400).json({ error: 'Nama kategori harus antara 2 hingga 60 karakter.' });
+    return;
+  }
+
+  if (parentId !== null) {
+    if (parentId === id) {
+      res.status(400).json({ error: 'Kategori tidak dapat menjadi induk bagi dirinya sendiri.' });
+      return;
+    }
+    const parentRow = db
+      .prepare('SELECT id, parent_id FROM categories WHERE id = ?')
+      .get(parentId) as { id: number; parent_id: number | null } | undefined;
+    if (!parentRow || parentRow.parent_id !== null) {
+      res.status(400).json({ error: 'Kategori induk harus berupa kategori utama yang valid.' });
+      return;
+    }
+    const hasChildren = db
+      .prepare('SELECT COUNT(*) as count FROM categories WHERE parent_id = ?')
+      .get(id) as { count: number };
+    if (hasChildren.count > 0) {
+      res.status(400).json({
+        error: 'Kategori yang sudah memiliki sub kategori tidak dapat dijadikan sub kategori.',
+      });
+      return;
+    }
+  }
+
   const slug = slugify(name);
-  db.prepare('UPDATE categories SET name = ?, slug = ?, description = ? WHERE id = ?').run(
-    name,
-    slug,
-    description || null,
-    id
-  );
+  const dup = db
+    .prepare('SELECT id FROM categories WHERE (slug = ? OR LOWER(name) = LOWER(?)) AND id != ?')
+    .get(slug, name, id);
+  if (dup) {
+    res.status(409).json({ error: 'Kategori atau sub kategori dengan nama tersebut sudah ada.' });
+    return;
+  }
+
+  if (hasParentField) {
+    db.prepare('UPDATE categories SET name = ?, slug = ?, description = ?, parent_id = ? WHERE id = ?').run(
+      name,
+      slug,
+      description || null,
+      parentId,
+      id
+    );
+  } else {
+    db.prepare('UPDATE categories SET name = ?, slug = ?, description = ? WHERE id = ?').run(
+      name,
+      slug,
+      description || null,
+      id
+    );
+  }
   res.json({ message: 'Kategori berhasil diperbarui.' });
 });
 
 router.delete('/categories/:id', (req, res) => {
   const id = Number(req.params.id);
+  const subCount = db
+    .prepare('SELECT COUNT(*) as count FROM categories WHERE parent_id = ?')
+    .get(id) as { count: number };
+  if (subCount.count > 0) {
+    res.status(400).json({
+      error: `Kategori tidak dapat dihapus karena masih memiliki ${subCount.count} sub kategori di bawahnya.`,
+    });
+    return;
+  }
+
   const used = db.prepare('SELECT COUNT(*) as count FROM presentations WHERE category_id = ?').get(id) as {
     count: number;
   };

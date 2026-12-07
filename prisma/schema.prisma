@@ -62,11 +62,15 @@ model Category {
   name          String         @unique
   slug          String         @unique
   description   String?
+  parentId      Int?           @map("parent_id")
   sortOrder     Int            @default(0) @map("sort_order")
   createdAt     DateTime       @default(now()) @map("created_at")
 
+  parent        Category?      @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children      Category[]     @relation("CategoryHierarchy")
   presentations Presentation[]
 
+  @@index([parentId])
   @@map("categories")
 }
 

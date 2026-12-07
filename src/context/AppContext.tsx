@@ -44,6 +44,23 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const rawBaseUrl = import.meta.env.BASE_URL || '/';
+const ROUTE_BASE =
+  rawBaseUrl.startsWith('/') && rawBaseUrl !== '/' ? rawBaseUrl.replace(/\/+$/, '') : '';
+
+function toAppPath(pathname: string, search = ''): string {
+  const normalized =
+    ROUTE_BASE && pathname.startsWith(ROUTE_BASE)
+      ? pathname.slice(ROUTE_BASE.length) || '/'
+      : pathname || '/';
+  return normalized + search;
+}
+
+function toBrowserPath(appPath: string): string {
+  if (!ROUTE_BASE) return appPath;
+  return appPath === '/' ? `${ROUTE_BASE}/` : `${ROUTE_BASE}${appPath}`;
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -59,7 +76,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     totalCategories: 0,
   });
   const [currentPath, setCurrentPath] = useState<string>(
-    () => window.location.pathname + window.location.search
+    () => toAppPath(window.location.pathname, window.location.search)
   );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | 'forgot'>('login');
@@ -137,9 +154,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setAuthModalTab('login');
           setAuthModalOpen(true);
         } finally {
-          const nextPath = window.location.pathname || '/';
-          window.history.replaceState({}, '', nextPath);
-          setCurrentPath(nextPath);
+          const nextAppPath = toAppPath(window.location.pathname);
+          window.history.replaceState({}, '', toBrowserPath(nextAppPath));
+          setCurrentPath(nextAppPath);
         }
       }
     })();
@@ -160,7 +177,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const handlePop = () => {
-      setCurrentPath(window.location.pathname + window.location.search);
+      setCurrentPath(toAppPath(window.location.pathname, window.location.search));
     };
     window.addEventListener('popstate', handlePop);
     return () => window.removeEventListener('popstate', handlePop);
@@ -171,8 +188,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.location.assign(target);
       return;
     }
-    if (window.location.pathname + window.location.search !== target) {
-      window.history.pushState({}, '', target);
+    const browserTarget = toBrowserPath(target);
+    if (window.location.pathname + window.location.search !== browserTarget) {
+      window.history.pushState({}, '', browserTarget);
     }
     setCurrentPath(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -214,7 +232,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setMemoryToken(null);
     await refreshBootstrap();
     notify('Anda telah keluar dari akun.', 'info');
-    if (window.location.pathname.startsWith('/admin')) {
+    if (toAppPath(window.location.pathname).startsWith('/admin')) {
       navigate('/');
     }
   }, [navigate, notify, refreshBootstrap]);

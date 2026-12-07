@@ -79,7 +79,7 @@ export function HomePage() {
           <div className="h-full min-h-[260px] lg:min-h-[380px] rounded-2xl border border-[var(--color-border)] overflow-hidden bg-[var(--color-surface-muted)]">
             {!heroImgError ? (
               <img
-                src="/src/assets/images/hero_galeri_ppt_1796604269598.jpg"
+                src={`${import.meta.env.BASE_URL}src/assets/images/hero_galeri_ppt_1796604269598.jpg`}
                 alt="Susunan kartu dek presentasi modern di meja studio"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroImgError(true)}

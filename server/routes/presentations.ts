@@ -159,8 +159,10 @@ router.get('/', requireActiveMenu('galeri'), (req: AuthenticatedRequest, res) =>
   }
 
   if (categorySlug && categorySlug !== 'semua') {
-    whereClauses.push('c.slug = ?');
-    params.push(categorySlug);
+    whereClauses.push(
+      '(c.slug = ? OR c.parent_id = (SELECT id FROM categories WHERE slug = ?))'
+    );
+    params.push(categorySlug, categorySlug);
   }
 
   if (tagSlug) {
@@ -202,10 +204,12 @@ router.get('/', requireActiveMenu('galeri'), (req: AuthenticatedRequest, res) =>
               p.file_name, p.file_size, p.thumbnail_path, p.slide_count,
               p.visibility, p.moderation_status, p.is_featured,
               p.view_count, p.download_count, p.created_at, p.updated_at,
-              u.name as author_name, c.name as category_name, c.slug as category_slug
+              u.name as author_name, c.name as category_name, c.slug as category_slug,
+              pc.name as parent_category_name, pc.slug as parent_category_slug
        FROM presentations p
        JOIN users u ON u.id = p.user_id
        JOIN categories c ON c.id = p.category_id
+       LEFT JOIN categories pc ON pc.id = c.parent_id
        WHERE ${whereSql}
        ORDER BY ${orderBy}
        LIMIT ? OFFSET ?`

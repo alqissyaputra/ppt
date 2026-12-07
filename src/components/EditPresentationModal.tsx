@@ -115,11 +115,20 @@ export function EditPresentationModal({
                 onChange={(e) => setCategoryId(Number(e.target.value))}
                 className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3.5 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
               >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                {categories
+                  .filter((c) => !c.parent_id)
+                  .flatMap((parent) => [
+                    <option key={parent.id} value={parent.id}>
+                      {parent.name}
+                    </option>,
+                    ...categories
+                      .filter((sub) => sub.parent_id === parent.id)
+                      .map((sub) => (
+                        <option key={sub.id} value={sub.id}>
+                          &nbsp;&nbsp;&mdash; {sub.name}
+                        </option>
+                      )),
+                  ])}
               </select>
             </div>
 

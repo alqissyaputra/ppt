@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Ban,
+  ChevronDown,
+  ChevronRight,
   Edit3,
   FolderKanban,
   Heart,
@@ -339,6 +341,7 @@ export function FavoritesPage() {
 export function CategoriesPage() {
   const { navigate } = useApp();
   const [categories, setCategories] = useState<Category[]>([]);
+  const [expandedParentId, setExpandedParentId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -355,6 +358,10 @@ export function CategoriesPage() {
     })();
   }, []);
 
+  const topCategories = categories.filter((c) => !c.parent_id);
+  const getSubcategories = (parentId: number) =>
+    categories.filter((c) => c.parent_id === parentId);
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <div>
@@ -362,7 +369,7 @@ export function CategoriesPage() {
           Kategori Presentasi
         </h1>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-          Telusuri direktori materi berdasarkan bidang keilmuan dan industri.
+          Pilih kategori utama untuk membuka sub kategori atau langsung menelusuri materi yang tersedia.
         </p>
       </div>
 
@@ -377,28 +384,94 @@ export function CategoriesPage() {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {categories.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => navigate(`/galeri?category=${encodeURIComponent(c.slug)}`)}
-              className="group text-left rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 hover:border-[var(--color-primary)] transition-colors space-y-2"
-            >
-              <div className="flex items-center justify-between">
-                <Layers className="w-5 h-5 text-[var(--color-primary)]" />
-                <span className="text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
-                  {c.presentation_count ?? 0} berkas
-                </span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
+          {topCategories.map((c) => {
+            const subs = getSubcategories(c.id);
+            const hasSubs = subs.length > 0;
+            const isExpanded = expandedParentId === c.id;
+            const totalFiles = c.total_presentation_count ?? c.presentation_count ?? 0;
+
+            return (
+              <div
+                key={c.id}
+                className={`rounded-2xl border bg-[var(--color-surface)] transition-colors ${
+                  isExpanded
+                    ? 'border-[var(--color-primary)]'
+                    : 'border-[var(--color-border)] hover:border-[var(--color-primary)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hasSubs) {
+                      setExpandedParentId((prev) => (prev === c.id ? null : c.id));
+                    } else {
+                      navigate(`/galeri?category=${encodeURIComponent(c.slug)}`);
+                    }
+                  }}
+                  aria-expanded={hasSubs ? isExpanded : undefined}
+                  className="group w-full text-left p-6 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <Layers className="w-5 h-5 text-[var(--color-primary)]" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
+                      <span>{totalFiles} berkas</span>
+                      {hasSubs ? (
+                        <ChevronDown
+                          className={`w-4 h-4 transition-transform duration-200 ${
+                            isExpanded ? 'rotate-180 text-[var(--color-primary)]' : ''
+                          }`}
+                        />
+                      ) : null}
+                    </span>
+                  </div>
+                  <h2 className="font-display text-lg font-bold text-[var(--color-text)] group-hover:text-[var(--color-primary)]">
+                    {c.name}
+                  </h2>
+                  <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
+                    {c.description || 'Koleksi presentasi terkait topik ini.'}
+                  </p>
+                  {hasSubs ? (
+                    <p className="pt-1 text-xs font-medium text-[var(--color-primary)]">
+                      {subs.length} sub kategori &middot; {isExpanded ? 'Tutup daftar' : 'Klik untuk lihat sub kategori'}
+                    </p>
+                  ) : null}
+                </button>
+
+                {/* Sub kategori hanya muncul di bawah kategori utama setelah ditekan */}
+                {hasSubs && isExpanded ? (
+                  <div className="border-t border-[var(--color-border)] px-6 py-4 space-y-2 bg-[var(--color-surface-muted)]/30 rounded-b-2xl">
+                    <p className="text-xs font-semibold text-[var(--color-text-muted)] mb-2">
+                      Sub Kategori {c.name}
+                    </p>
+                    <div className="space-y-1.5">
+                      {subs.map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => navigate(`/galeri?category=${encodeURIComponent(sub.slug)}`)}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm text-[var(--color-text)] hover:bg-[var(--color-surface)] transition-colors"
+                        >
+                          <span className="font-medium truncate">{sub.name}</span>
+                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-[var(--color-text-muted)] shrink-0">
+                            <span>{sub.presentation_count ?? 0}</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/galeri?category=${encodeURIComponent(c.slug)}`)}
+                      className="mt-2 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-muted)] transition-colors"
+                    >
+                      Lihat Semua di {c.name}
+                    </button>
+                  </div>
+                ) : null}
               </div>
-              <h2 className="font-display text-lg font-bold text-[var(--color-text)] group-hover:text-[var(--color-primary)]">
-                {c.name}
-              </h2>
-              <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-                {c.description || 'Koleksi presentasi terkait topik ini.'}
-              </p>
-            </button>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

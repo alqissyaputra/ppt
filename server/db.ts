@@ -53,6 +53,7 @@ export function initSchema(): void {
       name TEXT NOT NULL UNIQUE,
       slug TEXT NOT NULL UNIQUE,
       description TEXT,
+      parent_id INTEGER REFERENCES categories(id) ON DELETE RESTRICT,
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -170,6 +171,14 @@ export function initSchema(): void {
   if (!colNames.has('embed_url')) {
     db.exec('ALTER TABLE presentations ADD COLUMN embed_url TEXT');
   }
+
+  // Migrasi aman kolom sub-kategori (parent_id) pada tabel categories
+  const catCols = db.prepare('PRAGMA table_info(categories)').all() as Array<{ name: string }>;
+  const catColNames = new Set(catCols.map((c) => c.name));
+  if (!catColNames.has('parent_id')) {
+    db.exec('ALTER TABLE categories ADD COLUMN parent_id INTEGER REFERENCES categories(id) ON DELETE RESTRICT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_categories_parent ON categories(parent_id);');
 
   // Migrasi aman kolom verifikasi email untuk pengguna yang sudah ada
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;

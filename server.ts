@@ -63,6 +63,16 @@ async function startServer() {
   // Integrasi Vite Middleware di dev atau static dist/ di produksi
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const assetsDir = path.resolve(distDir, 'assets');
+    app.get('*/assets/:file', (req, res, next) => {
+      const fileName = path.basename(String(req.params.file || ''));
+      const fullPath = path.resolve(assetsDir, fileName);
+      if (fullPath.startsWith(assetsDir + path.sep) && fs.existsSync(fullPath)) {
+        res.sendFile(fullPath);
+        return;
+      }
+      next();
+    });
     app.use(express.static(distDir));
     app.get('*', (req, res) => {
       if (req.path.startsWith('/api/')) {

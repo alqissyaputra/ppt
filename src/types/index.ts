@@ -14,8 +14,13 @@ export interface Category {
   name: string;
   slug: string;
   description: string | null;
+  parent_id?: number | null;
+  parent_name?: string | null;
+  parent_slug?: string | null;
   sort_order: number;
   presentation_count?: number;
+  total_presentation_count?: number;
+  subcategory_count?: number;
 }
 
 export interface TagItem {
@@ -57,9 +62,12 @@ export interface Presentation {
   created_at: string;
   updated_at: string;
   author_name: string;
+  author_email?: string | null;
   author_bio?: string | null;
   category_name: string;
   category_slug: string;
+  parent_category_name?: string | null;
+  parent_category_slug?: string | null;
   tags: TagItem[];
   is_favorited: boolean;
 }
