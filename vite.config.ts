@@ -23,10 +23,12 @@ export default defineConfig(({command}) => {
     command === 'serve'
       ? '/'
       : envBase ||
-        (process.env.GITHUB_ACTIONS === 'true' &&
-        githubRepo &&
-        !githubRepo.endsWith('.github.io')
-          ? `/${githubRepo}/`
+        (process.env.GITHUB_ACTIONS === 'true'
+          ? githubRepo && !githubRepo.endsWith('.github.io')
+            ? `/${githubRepo}/`
+            : githubRepo?.endsWith('.github.io')
+              ? '/'
+              : '/ppt/'
           : './');
 
   return {
