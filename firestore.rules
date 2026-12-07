@@ -1,0 +1,347 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'alqissyaputra@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidUserPublic(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'bio', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.role in ['user', 'admin']
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 400))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'sortOrder', 'createdAt'])
+        && data.keys().hasOnly(['name', 'slug', 'description', 'sortOrder', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list && tags.size() <= 8 && (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 32));
+    }
+
+    function isValidPresentation(data) {
+      return data.keys().hasAll([
+          'ownerId', 'authorName', 'categoryId', 'title', 'slug',
+          'description', 'fileName', 'fileSize', 'slideCount', 'tags',
+          'visibility', 'moderationStatus', 'isFeatured',
+          'viewCount', 'downloadCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'authorName', 'categoryId', 'title', 'slug',
+          'description', 'fileName', 'fileSize', 'slideCount', 'tags',
+          'visibility', 'moderationStatus', 'isFeatured',
+          'viewCount', 'downloadCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && data.categoryId is string && isValidId(data.categoryId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 150
+        && data.slug is string && data.slug.size() >= 3 && data.slug.size() <= 180
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 104857600
+        && data.slideCount is number && data.slideCount >= 1 && data.slideCount <= 500
+        && isValidTagsList(data.tags)
+        && data.visibility in ['public', 'private']
+        && data.moderationStatus in ['approved', 'pending', 'rejected']
+        && data.isFeatured is bool
+        && data.viewCount is number && data.viewCount >= 0
+        && data.downloadCount is number && data.downloadCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['userId', 'presentationId', 'title', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'presentationId', 'title', 'createdAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.presentationId is string && isValidId(data.presentationId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 150
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMenu(data) {
+      return data.keys().hasAll([
+          'key', 'label', 'href', 'icon', 'sortOrder',
+          'isActive', 'visibilityRole', 'isExternal', 'isSystem'
+        ])
+        && data.keys().hasOnly([
+          'key', 'label', 'href', 'icon', 'sortOrder',
+          'isActive', 'visibilityRole', 'isExternal', 'isSystem'
+        ])
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 60
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 40
+        && data.href is string && data.href.size() >= 1 && data.href.size() <= 300
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 40
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.isActive is bool
+        && data.visibilityRole in ['guest', 'user', 'both']
+        && data.isExternal is bool
+        && data.isSystem is bool;
+    }
+
+    function isValidSiteSetting(data) {
+      return data.keys().hasAll([
+          'siteName', 'siteDescription', 'maxUploadMb', 'allowedFormats',
+          'requireModeration', 'themePreset', 'themeMode',
+          'colorPrimary', 'colorSecondary', 'colorAccent',
+          'colorBackground', 'colorText', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'siteName', 'siteDescription', 'maxUploadMb', 'allowedFormats',
+          'requireModeration', 'themePreset', 'themeMode',
+          'colorPrimary', 'colorSecondary', 'colorAccent',
+          'colorBackground', 'colorText', 'updatedAt'
+        ])
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
+        && data.siteDescription is string && data.siteDescription.size() <= 300
+        && data.maxUploadMb is number && data.maxUploadMb >= 1 && data.maxUploadMb <= 100
+        && data.allowedFormats is string && data.allowedFormats.size() >= 4 && data.allowedFormats.size() <= 40
+        && data.requireModeration is bool
+        && data.themePreset is string && data.themePreset.size() >= 1 && data.themePreset.size() <= 40
+        && data.themeMode in ['light', 'dark']
+        && isValidHexColor(data.colorPrimary)
+        && isValidHexColor(data.colorSecondary)
+        && isValidHexColor(data.colorAccent)
+        && isValidHexColor(data.colorBackground)
+        && isValidHexColor(data.colorText)
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Connection test document (read-only ping)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Public User Profiles (PII-free)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublic(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().role == 'user'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserPublic(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'bio', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Isolated Private PII Subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+
+      // User Favorites Subcollection
+      match /favorites/{presentationId} {
+        allow get: if isValidId(userId) && isValidId(presentationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(presentationId)
+          && isOwner(userId)
+          && isValidFavorite(incoming())
+          && incoming().userId == request.auth.uid
+          && incoming().presentationId == presentationId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/presentations/$(presentationId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(presentationId) && isOwner(userId);
+      }
+    }
+
+    // Trusted Admin Registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'sortOrder']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Presentations Metadata
+    match /presentations/{presentationId} {
+      allow get: if isValidId(presentationId) && (
+        (existing().visibility == 'public' && existing().moderationStatus == 'approved') ||
+        (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()))
+      );
+      allow list: if (existing().visibility == 'public' && existing().moderationStatus == 'approved')
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()));
+
+      allow create: if isVerifiedUser()
+        && isValidId(presentationId)
+        && isValidPresentation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && (isAdmin() || (incoming().isFeatured == false && incoming().moderationStatus in ['approved', 'pending']));
+
+      allow update: if isVerifiedUser()
+        && isValidId(presentationId)
+        && isValidPresentation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'categoryId', 'tags', 'visibility', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt'])
+            && incoming().viewCount == existing().viewCount + 1) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'updatedAt'])
+            && incoming().downloadCount == existing().downloadCount + 1)
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(presentationId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Dynamic User Menus
+    match /menus/{menuId} {
+      allow get: if isValidId(menuId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create, update: if isAdmin() && isValidId(menuId) && isValidMenu(incoming());
+      allow delete: if isAdmin() && isValidId(menuId) && existing().isSystem == false;
+    }
+
+    // Site Settings & Theme Colors
+    match /siteSettings/{settingId} {
+      allow get: if settingId == 'main';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && settingId == 'main'
+        && isValidSiteSetting(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,192 @@
+// Skema Prisma ORM untuk Galeri PPT (kompatibel dengan SQLite & PostgreSQL)
+// Untuk PostgreSQL di produksi, ubah provider = "postgresql" dan gunakan DATABASE_URL PostgreSQL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  user
+}
+
+enum Visibility {
+  public
+  private
+}
+
+enum ModerationStatus {
+  approved
+  pending
+  rejected
+}
+
+enum MenuRole {
+  guest
+  user
+  both
+}
+
+model User {
+  id                  Int            @id @default(autoincrement())
+  name                String
+  email               String         @unique
+  passwordHash        String         @map("password_hash")
+  role                        UserRole       @default(user)
+  isActive                    Boolean        @default(true) @map("is_active")
+  emailVerified               Boolean        @default(false) @map("email_verified")
+  emailVerifiedAt             DateTime?      @map("email_verified_at")
+  verificationTokenHash       String?        @map("verification_token_hash")
+  verificationTokenExpiresAt  DateTime?      @map("verification_token_expires_at")
+  verificationAttempts        Int            @default(0) @map("verification_attempts")
+  avatarUrl                   String?        @map("avatar_url")
+  bio                 String?
+  resetTokenHash      String?        @map("reset_token_hash")
+  resetTokenExpiresAt DateTime?      @map("reset_token_expires_at")
+  createdAt           DateTime       @default(now()) @map("created_at")
+
+  presentations       Presentation[]
+  favorites           Favorite[]
+  downloadLogs        DownloadLog[]
+
+  @@map("users")
+}
+
+model Category {
+  id            Int            @id @default(autoincrement())
+  name          String         @unique
+  slug          String         @unique
+  description   String?
+  sortOrder     Int            @default(0) @map("sort_order")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  presentations Presentation[]
+
+  @@map("categories")
+}
+
+model Presentation {
+  id               Int               @id @default(autoincrement())
+  userId           Int               @map("user_id")
+  categoryId       Int               @map("category_id")
+  title            String
+  slug             String            @unique
+  description      String
+  sourceType       String            @default("upload") @map("source_type")
+  externalUrl      String?           @map("external_url")
+  embedUrl         String?           @map("embed_url")
+  fileName         String            @map("file_name")
+  filePath         String            @map("file_path")
+  fileSize         Int               @map("file_size")
+  mimeType         String            @map("mime_type")
+  thumbnailPath    String?           @map("thumbnail_path")
+  pdfPreviewPath   String?           @map("pdf_preview_path")
+  slidesJson       String?           @map("slides_json")
+  slideCount       Int               @default(1) @map("slide_count")
+  visibility       Visibility        @default(public)
+  moderationStatus ModerationStatus  @default(approved) @map("moderation_status")
+  isFeatured       Boolean           @default(false) @map("is_featured")
+  viewCount        Int               @default(0) @map("view_count")
+  downloadCount    Int               @default(0) @map("download_count")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category         Category          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  tags             PresentationTag[]
+  favorites        Favorite[]
+  downloadLogs     DownloadLog[]
+
+  @@index([categoryId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("presentations")
+}
+
+model Tag {
+  id            Int               @id @default(autoincrement())
+  name          String            @unique
+  slug          String            @unique
+  presentations PresentationTag[]
+
+  @@map("tags")
+}
+
+model PresentationTag {
+  presentationId Int          @map("presentation_id")
+  tagId          Int          @map("tag_id")
+
+  presentation   Presentation @relation(fields: [presentationId], references: [id], onDelete: Cascade)
+  tag            Tag          @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([presentationId, tagId])
+  @@map("presentation_tags")
+}
+
+model Favorite {
+  id             Int          @id @default(autoincrement())
+  userId         Int          @map("user_id")
+  presentationId Int          @map("presentation_id")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  presentation   Presentation @relation(fields: [presentationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, presentationId])
+  @@map("favorites")
+}
+
+model Menu {
+  id             Int      @id @default(autoincrement())
+  key            String   @unique
+  label          String
+  href           String
+  icon           String   @default("FileText")
+  sortOrder      Int      @default(0) @map("sort_order")
+  isActive       Boolean  @default(true) @map("is_active")
+  visibilityRole MenuRole @default(both) @map("visibility_role")
+  isExternal     Boolean  @default(false) @map("is_external")
+  isSystem       Boolean  @default(false) @map("is_system")
+
+  @@map("menus")
+}
+
+model SiteSetting {
+  id                Int      @id @default(1)
+  siteName          String   @default("Galeri PPT") @map("site_name")
+  siteLogo          String?  @map("site_logo")
+  siteDescription   String   @default("Platform kurasi dan berbagi slide presentasi profesional.") @map("site_description")
+  maxUploadMb       Int      @default(25) @map("max_upload_mb")
+  allowedFormats    String   @default(".ppt,.pptx") @map("allowed_formats")
+  requireModeration Boolean  @default(false) @map("require_moderation")
+  themePreset       String   @default("Biru Profesional") @map("theme_preset")
+  themeMode         String   @default("light") @map("theme_mode")
+  colorPrimary      String   @default("#1d4ed8") @map("color_primary")
+  colorSecondary    String   @default("#334155") @map("color_secondary")
+  colorAccent       String   @default("#0284c7") @map("color_accent")
+  colorBackground   String   @default("#f8fafc") @map("color_background")
+  colorText         String   @default("#0f172a") @map("color_text")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("site_settings")
+}
+
+model DownloadLog {
+  id             Int          @id @default(autoincrement())
+  presentationId Int          @map("presentation_id")
+  userId         Int?         @map("user_id")
+  ipHash         String       @map("ip_hash")
+  downloadedAt   DateTime     @default(now()) @map("downloaded_at")
+
+  presentation   Presentation @relation(fields: [presentationId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([presentationId])
+  @@index([downloadedAt])
+  @@map("download_logs")
+}

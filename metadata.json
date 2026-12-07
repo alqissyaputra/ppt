@@ -1,0 +1,6 @@
+{
+  "name": "Galeri PPT",
+  "description": "Platform galeri presentasi PowerPoint modern untuk mengunggah, mencari, meninjau slide, dan mengunduh materi presentasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

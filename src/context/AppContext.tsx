@@ -1,0 +1,268 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import { auth, googleProvider, syncFirebaseUserProfile } from '../firebase';
+import { apiFetch, setMemoryToken } from '../lib/api';
+import { applyThemeToDocument } from '../lib/theme';
+import type { DynamicMenu, PublicStats, SiteSettings, ToastItem, User } from '../types';
+
+interface MenuAccessEntry {
+  isActive: boolean;
+  visibilityRole: string;
+  label: string;
+}
+
+interface AppContextValue {
+  user: User | null;
+  firebaseUser: FirebaseUser | null;
+  firebaseAuthReady: boolean;
+  adminClaimed: boolean;
+  authLoading: boolean;
+  settings: SiteSettings | null;
+  menus: DynamicMenu[];
+  menuAccessMap: Record<string, MenuAccessEntry>;
+  stats: PublicStats;
+  currentPath: string;
+  authModalOpen: boolean;
+  authModalTab: 'login' | 'register' | 'forgot';
+  toasts: ToastItem[];
+  navigate: (path: string) => void;
+  openAuthModal: (tab?: 'login' | 'register' | 'forgot') => void;
+  closeAuthModal: () => void;
+  setSession: (user: User | null, token: string | null) => void;
+  signInWithGoogle: () => Promise<void>;
+  logout: () => Promise<void>;
+  refreshBootstrap: () => Promise<void>;
+  refreshSession: () => Promise<void>;
+  notify: (message: string, type?: 'success' | 'error' | 'info') => void;
+  dismissToast: (id: string) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [adminClaimed, setAdminClaimed] = useState(true);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [menus, setMenus] = useState<DynamicMenu[]>([]);
+  const [menuAccessMap, setMenuAccessMap] = useState<Record<string, MenuAccessEntry>>({});
+  const [stats, setStats] = useState<PublicStats>({
+    totalPresentations: 0,
+    totalDownloads: 0,
+    totalCategories: 0,
+  });
+  const [currentPath, setCurrentPath] = useState<string>(
+    () => window.location.pathname + window.location.search
+  );
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | 'forgot'>('login');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    try {
+      const data = await apiFetch<{
+        settings: SiteSettings;
+        menus: DynamicMenu[];
+        menuAccessMap: Record<string, MenuAccessEntry>;
+        stats: PublicStats;
+      }>('/api/public/bootstrap');
+      setSettings(data.settings);
+      setMenus(data.menus);
+      setMenuAccessMap(data.menuAccessMap);
+      setStats(data.stats);
+      applyThemeToDocument(data.settings);
+      document.title = `${data.settings.site_name} — Platform Berbagi & Eksplorasi Presentasi`;
+    } catch (err) {
+      console.error('Bootstrap error:', err);
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ user: User | null; token: string | null; adminClaimed: boolean }>(
+        '/api/auth/me'
+      );
+      setUser(res.user);
+      setMemoryToken(res.token);
+      setAdminClaimed(res.adminClaimed);
+    } catch {
+      setUser(null);
+      setMemoryToken(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      await refreshSession();
+      await refreshBootstrap();
+
+      const params = new URLSearchParams(window.location.search);
+      const verifyEmail = params.get('verify_email');
+      const verifyCode = params.get('code');
+      if (verifyEmail && verifyCode) {
+        try {
+          const res = await apiFetch<{ message: string }>('/api/auth/verify-email', {
+            method: 'POST',
+            body: JSON.stringify({ email: verifyEmail, code: verifyCode }),
+          });
+          notify(res.message, 'success');
+          setAuthModalTab('login');
+          setAuthModalOpen(true);
+        } catch (err) {
+          notify(
+            err instanceof Error ? err.message : 'Verifikasi email gagal atau kedaluwarsa.',
+            'error'
+          );
+          setAuthModalTab('login');
+          setAuthModalOpen(true);
+        } finally {
+          const nextPath = window.location.pathname || '/';
+          window.history.replaceState({}, '', nextPath);
+          setCurrentPath(nextPath);
+        }
+      }
+    })();
+  }, [refreshSession, refreshBootstrap, notify]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      setFirebaseAuthReady(true);
+      if (fbUser) {
+        void syncFirebaseUserProfile(fbUser).catch((err) => {
+          console.error('Sinkronisasi profil Firebase gagal:', err);
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const handlePop = () => {
+      setCurrentPath(window.location.pathname + window.location.search);
+    };
+    window.addEventListener('popstate', handlePop);
+    return () => window.removeEventListener('popstate', handlePop);
+  }, []);
+
+  const navigate = useCallback((target: string) => {
+    if (target.startsWith('http://') || target.startsWith('https://')) {
+      window.location.assign(target);
+      return;
+    }
+    if (window.location.pathname + window.location.search !== target) {
+      window.history.pushState({}, '', target);
+    }
+    setCurrentPath(target);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const setSession = useCallback(
+    (nextUser: User | null, nextToken: string | null) => {
+      setUser(nextUser);
+      setMemoryToken(nextToken);
+      if (nextUser?.role === 'admin') {
+        setAdminClaimed(true);
+      }
+      void refreshBootstrap();
+    },
+    [refreshBootstrap]
+  );
+
+  const signInWithGoogle = useCallback(async () => {
+    const result = await signInWithPopup(auth, googleProvider);
+    await syncFirebaseUserProfile(result.user);
+    notify(`Masuk dengan Google sebagai ${result.user.displayName || result.user.email}.`, 'success');
+    setAuthModalOpen(false);
+  }, [notify]);
+
+  const logout = useCallback(async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Abaikan kesalahan jaringan saat logout
+    }
+    try {
+      if (auth.currentUser) {
+        await firebaseSignOut(auth);
+      }
+    } catch {
+      // Abaikan kesalahan signOut Firebase
+    }
+    setUser(null);
+    setMemoryToken(null);
+    await refreshBootstrap();
+    notify('Anda telah keluar dari akun.', 'info');
+    if (window.location.pathname.startsWith('/admin')) {
+      navigate('/');
+    }
+  }, [navigate, notify, refreshBootstrap]);
+
+  const openAuthModal = useCallback((tab: 'login' | 'register' | 'forgot' = 'login') => {
+    setAuthModalTab(tab);
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
+  return (
+    <AppContext.Provider
+      value={{
+        user,
+        firebaseUser,
+        firebaseAuthReady,
+        adminClaimed,
+        authLoading,
+        settings,
+        menus,
+        menuAccessMap,
+        stats,
+        currentPath,
+        authModalOpen,
+        authModalTab,
+        toasts,
+        navigate,
+        openAuthModal,
+        closeAuthModal,
+        setSession,
+        signInWithGoogle,
+        logout,
+        refreshBootstrap,
+        refreshSession,
+        notify,
+        dismissToast,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp harus digunakan di dalam AppProvider');
+  return ctx;
+}

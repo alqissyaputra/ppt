@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Profil publik pengguna tanpa data PII (email/telepon).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "bio": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Data PII privat pengguna (email) yang terisolasi dari pembacaan publik.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Penanda hak akses administrator tepercaya.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Kategori materi presentasi di Galeri PPT.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "sortOrder", "createdAt"]
+    },
+    "Presentation": {
+      "title": "Presentation",
+      "description": "Metadata presentasi PowerPoint yang dibagikan di Galeri PPT.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "fileSize": { "type": "number" },
+        "slideCount": { "type": "number" },
+        "tags": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "moderationStatus": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "isFeatured": { "type": "boolean" },
+        "viewCount": { "type": "number" },
+        "downloadCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "authorName",
+        "categoryId",
+        "title",
+        "slug",
+        "description",
+        "fileName",
+        "fileSize",
+        "slideCount",
+        "tags",
+        "visibility",
+        "moderationStatus",
+        "isFeatured",
+        "viewCount",
+        "downloadCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "Bookmark presentasi favorit milik pengguna.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "presentationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "presentationId", "title", "createdAt"]
+    },
+    "DynamicMenu": {
+      "title": "DynamicMenu",
+      "description": "Item menu navigasi pengguna yang dikelola dinamis oleh admin.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "label": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "href": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "visibilityRole": { "type": "string", "enum": ["guest", "user", "both"] },
+        "isExternal": { "type": "boolean" },
+        "isSystem": { "type": "boolean" }
+      },
+      "required": [
+        "key",
+        "label",
+        "href",
+        "icon",
+        "sortOrder",
+        "isActive",
+        "visibilityRole",
+        "isExternal",
+        "isSystem"
+      ]
+    },
+    "SiteSetting": {
+      "title": "SiteSetting",
+      "description": "Pengaturan umum dan palet warna tema situs.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "siteDescription": { "type": "string", "maxLength": 300 },
+        "maxUploadMb": { "type": "number" },
+        "allowedFormats": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "requireModeration": { "type": "boolean" },
+        "themePreset": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "themeMode": { "type": "string", "enum": ["light", "dark"] },
+        "colorPrimary": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "colorSecondary": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "colorAccent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "colorBackground": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "colorText": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "siteName",
+        "siteDescription",
+        "maxUploadMb",
+        "allowedFormats",
+        "requireModeration",
+        "themePreset",
+        "themeMode",
+        "colorPrimary",
+        "colorSecondary",
+        "colorAccent",
+        "colorBackground",
+        "colorText",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Profil publik pengguna (tanpa PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Data PII privat pengguna (hanya pemilik dan admin)."
+    },
+    "/users/{userId}/favorites/{presentationId}": {
+      "schema": { "$ref": "#/entities/Favorite" },
+      "description": "Daftar presentasi favorit milik pengguna."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Daftar akun administrator tepercaya."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Katalog kategori presentasi."
+    },
+    "/presentations/{presentationId}": {
+      "schema": { "$ref": "#/entities/Presentation" },
+      "description": "Koleksi metadata presentasi Galeri PPT."
+    },
+    "/menus/{menuId}": {
+      "schema": { "$ref": "#/entities/DynamicMenu" },
+      "description": "Konfigurasi menu pengguna dinamis yang dikelola admin."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSetting" },
+      "description": "Pengaturan umum dan tema warna situs."
+    }
+  }
+}
