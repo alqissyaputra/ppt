@@ -69,7 +69,7 @@ export default defineConfig(({command, mode}) => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(, '.distDir, '.nojekyll'),
+        '@': path.resolve(__dirname, '.'),
       },
     },
     server: {
