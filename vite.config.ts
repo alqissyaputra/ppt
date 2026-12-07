@@ -2,14 +2,27 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function normalizeBase(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === './' || trimmed === '.') return './';
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
 
 export default defineConfig(({command}) => {
   const githubRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  const envBase = normalizeBase(process.env.VITE_BASE_PATH);
   const base =
     command === 'serve'
       ? '/'
-      : process.env.VITE_BASE_PATH ||
+      : envBase ||
         (process.env.GITHUB_ACTIONS === 'true' &&
         githubRepo &&
         !githubRepo.endsWith('.github.io')
@@ -37,11 +50,14 @@ export default defineConfig(({command}) => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          // Salin index.html ke 404.html agar rute SPA tetap berjalan di GitHub Pages
+          // Salin index.html ke 404.html & tambahkan .nojekyll untuk kompatibilitas GitHub Pages
           const indexHtml = path.resolve(distDir, 'index.html');
           const fallback404 = path.resolve(distDir, '404.html');
           if (fs.existsSync(indexHtml)) {
             fs.copyFileSync(indexHtml, fallback404);
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
           }
         },
       },
