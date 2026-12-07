@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, Lock, Mail, ShieldCheck, User as UserIcon, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ApiError, apiFetch } from '../lib/api';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import type { User } from '../types';
 
 type AuthTab = 'login' | 'register' | 'forgot' | 'verify';
@@ -208,15 +209,12 @@ export function AuthModal() {
         {tab !== 'verify' ? (
           <>
             {/* Tombol Masuk dengan Google (Firebase Auth) */}
-            <button
-              type="button"
-              disabled={googleLoading}
+            <GoogleSignInButton
+              loading={googleLoading}
               onClick={() => void handleGoogleSignIn()}
-              className="w-full mb-5 flex items-center justify-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2.5 text-sm font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] disabled:opacity-60 transition-colors"
-            >
-              {googleLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              <span>Lanjutkan dengan Google</span>
-            </button>
+              label="Sign in with Google"
+              className="w-full mb-5"
+            />
 
             <div className="relative mb-5">
               <div className="absolute inset-0 flex items-center">

@@ -371,6 +371,21 @@ router.post(
         settings.require_moderation === 1 && req.user!.role !== 'admin' ? 'pending' : 'approved';
       const thumbPath = generateGoogleSlidesThumbnail(uniqueSlug, title);
 
+      const rawSlides = Array.isArray(req.body?.slides) ? req.body.slides : [];
+      const safeSlides = rawSlides
+        .slice(0, 150)
+        .map((s: Record<string, unknown>, idx: number) => ({
+          index: idx + 1,
+          title: String(s?.title || `Slide ${idx + 1}`).trim().slice(0, 140),
+          body: Array.isArray(s?.body)
+            ? s.body
+                .slice(0, 10)
+                .map((b: unknown) => String(b || '').trim().slice(0, 300))
+                .filter(Boolean)
+            : [],
+        }));
+      const slideCount = Math.max(1, safeSlides.length || Number(req.body?.slide_count) || 1);
+
       const insertRes = db
         .prepare(
           `INSERT INTO presentations (
@@ -379,7 +394,7 @@ router.post(
             file_name, file_path, file_size, mime_type,
             thumbnail_path, slides_json, slide_count,
             visibility, moderation_status
-          ) VALUES (?, ?, ?, ?, ?, 'google_slides', ?, ?, 'Google Slides', '', 0, 'application/vnd.google-apps.presentation', ?, '[]', 1, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, 'google_slides', ?, ?, 'Google Slides', '', 0, 'application/vnd.google-apps.presentation', ?, ?, ?, ?, ?)`
         )
         .run(
           req.user!.id,
@@ -390,6 +405,8 @@ router.post(
           parsedSlides.externalUrl,
           parsedSlides.embedUrl,
           thumbPath,
+          JSON.stringify(safeSlides),
+          slideCount,
           visibility,
           moderationStatus
         );

@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type User as FirebaseUser } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import {
   doc,
   getDoc,
@@ -11,10 +17,76 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/presentations',
+  'https://www.googleapis.com/auth/presentations.readonly',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
+] as const;
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const db = firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+for (const scope of WORKSPACE_SCOPES) {
+  googleProvider.addScope(scope);
+}
+googleProvider.setCustomParameters({ prompt: 'consent select_account' });
+
+// Cache access token OAuth hanya di memori JS (tidak pernah di localStorage/sessionStorage)
+let cachedGoogleAccessToken: string | null = null;
+let isSigningIn = false;
+
+export function getGoogleAccessToken(): string | null {
+  return cachedGoogleAccessToken;
+}
+
+export function clearGoogleAccessToken(): void {
+  cachedGoogleAccessToken = null;
+}
+
+export function subscribeFirebaseWorkspaceAuth(
+  onUpdate: (user: FirebaseUser | null, accessToken: string | null) => void
+): () => void {
+  return onAuthStateChanged(auth, (fbUser) => {
+    if (!fbUser) {
+      cachedGoogleAccessToken = null;
+      onUpdate(null, null);
+      return;
+    }
+    if (!isSigningIn && !cachedGoogleAccessToken) {
+      onUpdate(fbUser, null);
+      return;
+    }
+    onUpdate(fbUser, cachedGoogleAccessToken);
+  });
+}
+
+export async function signInWithGoogleWorkspace(): Promise<{
+  user: FirebaseUser;
+  accessToken: string | null;
+}> {
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    cachedGoogleAccessToken = credential?.accessToken || null;
+    if (result.user) {
+      await syncFirebaseUserProfile(result.user);
+    }
+    return {
+      user: result.user,
+      accessToken: cachedGoogleAccessToken,
+    };
+  } finally {
+    isSigningIn = false;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

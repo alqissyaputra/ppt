@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Request, Router } from 'express';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
@@ -12,6 +14,19 @@ import {
   setAuthCookie,
   signAuthToken,
 } from '../middleware/auth.ts';
+
+function readFirebaseApiKey(): string {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
+      return String(parsed.apiKey || '').trim();
+    }
+  } catch {
+    // Abaikan jika config tidak tersedia
+  }
+  return '';
+}
 
 const router = Router();
 
@@ -431,6 +446,122 @@ router.post('/login', authLimiter, (req, res) => {
   const token = signAuthToken({ id: user.id, role: user.role });
   setAuthCookie(res, token);
   res.json({ user, token });
+});
+
+// Tukar Firebase ID Token (Google Sign-In) menjadi sesi Galeri PPT yang terverifikasi di server
+router.post('/firebase-session', authLimiter, async (req, res) => {
+  const idToken = String(req.body?.idToken || '').trim();
+  if (!idToken || idToken.length > 4096) {
+    res.status(400).json({ error: 'Token Google tidak valid.' });
+    return;
+  }
+
+  const firebaseApiKey = readFirebaseApiKey();
+  if (!firebaseApiKey) {
+    res.status(503).json({ error: 'Konfigurasi Firebase belum tersedia di server.' });
+    return;
+  }
+
+  try {
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+
+    if (!verifyRes.ok) {
+      res.status(401).json({ error: 'Verifikasi akun Google gagal atau kedaluwarsa.' });
+      return;
+    }
+
+    const verifyJson = (await verifyRes.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+        photoUrl?: string;
+      }>;
+    };
+
+    const fbAccount = verifyJson.users?.[0];
+    const email = String(fbAccount?.email || '').trim().toLowerCase();
+    if (!fbAccount?.localId || !isValidEmail(email) || fbAccount.emailVerified !== true) {
+      res.status(403).json({ error: 'Akun Google harus memiliki email terverifikasi.' });
+      return;
+    }
+
+    const displayName = String(fbAccount.displayName || email.split('@')[0] || 'Pengguna Google')
+      .trim()
+      .slice(0, 80);
+    const avatarUrl = fbAccount.photoUrl ? String(fbAccount.photoUrl).slice(0, 500) : null;
+
+    let userRow = db
+      .prepare(
+        'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE email = ?'
+      )
+      .get(email) as
+      | {
+          id: number;
+          name: string;
+          email: string;
+          role: 'admin' | 'user';
+          is_active: number;
+          email_verified: number;
+          avatar_url: string | null;
+          bio: string | null;
+        }
+      | undefined;
+
+    if (!userRow) {
+      const insert = db
+        .prepare(
+          `INSERT INTO users (name, email, password_hash, role, is_active, email_verified, email_verified_at, avatar_url)
+           VALUES (?, ?, '!GOOGLE_OAUTH_USER', 'user', 1, 1, datetime('now'), ?)`
+        )
+        .run(displayName, email, avatarUrl);
+
+      userRow = db
+        .prepare(
+          'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+        )
+        .get(Number(insert.lastInsertRowid)) as typeof userRow;
+    } else {
+      if (userRow.is_active !== 1) {
+        res.status(403).json({ error: 'Akun Anda dinonaktifkan oleh administrator.' });
+        return;
+      }
+      if (userRow.email_verified !== 1 || (!userRow.avatar_url && avatarUrl)) {
+        db.prepare(
+          `UPDATE users
+           SET email_verified = 1,
+               email_verified_at = COALESCE(email_verified_at, datetime('now')),
+               avatar_url = COALESCE(avatar_url, ?)
+           WHERE id = ?`
+        ).run(avatarUrl, userRow.id);
+        userRow = db
+          .prepare(
+            'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+          )
+          .get(userRow.id) as typeof userRow;
+      }
+    }
+
+    if (!userRow) {
+      res.status(500).json({ error: 'Gagal menyiapkan sesi pengguna.' });
+      return;
+    }
+
+    const token = signAuthToken({ id: userRow.id, role: userRow.role });
+    setAuthCookie(res, token);
+    res.json({ user: userRow, token });
+  } catch (err) {
+    console.error('Firebase session exchange failed:', err);
+    res.status(502).json({ error: 'Gagal menghubungi layanan verifikasi Google.' });
+  }
 });
 
 // Keluar (Logout)

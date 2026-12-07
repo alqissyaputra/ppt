@@ -1,11 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { signOut as firebaseSignOut, type User as FirebaseUser } from 'firebase/auth';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut as firebaseSignOut,
-  type User as FirebaseUser,
-} from 'firebase/auth';
-import { auth, googleProvider, syncFirebaseUserProfile } from '../firebase';
+  auth,
+  clearGoogleAccessToken,
+  signInWithGoogleWorkspace,
+  subscribeFirebaseWorkspaceAuth,
+  syncFirebaseUserProfile,
+} from '../firebase';
 import { apiFetch, setMemoryToken } from '../lib/api';
 import { applyThemeToDocument } from '../lib/theme';
 import type { DynamicMenu, PublicStats, SiteSettings, ToastItem, User } from '../types';
@@ -20,6 +21,7 @@ interface AppContextValue {
   user: User | null;
   firebaseUser: FirebaseUser | null;
   firebaseAuthReady: boolean;
+  googleAccessToken: string | null;
   adminClaimed: boolean;
   authLoading: boolean;
   settings: SiteSettings | null;
@@ -34,7 +36,8 @@ interface AppContextValue {
   openAuthModal: (tab?: 'login' | 'register' | 'forgot') => void;
   closeAuthModal: () => void;
   setSession: (user: User | null, token: string | null) => void;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<string | null>;
+  clearGoogleToken: () => void;
   logout: () => Promise<void>;
   refreshBootstrap: () => Promise<void>;
   refreshSession: () => Promise<void>;
@@ -65,6 +68,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
   const [adminClaimed, setAdminClaimed] = useState(true);
   const [authLoading, setAuthLoading] = useState(true);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -217,8 +221,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshSession, refreshBootstrap, notify]);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+    const unsubscribe = subscribeFirebaseWorkspaceAuth((fbUser, accessToken) => {
       setFirebaseUser(fbUser);
+      setGoogleAccessToken(accessToken);
       setFirebaseAuthReady(true);
       if (fbUser) {
         void syncFirebaseUserProfile(fbUser).catch((err) => {
@@ -263,11 +268,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signInWithGoogle = useCallback(async () => {
-    const result = await signInWithPopup(auth, googleProvider);
-    await syncFirebaseUserProfile(result.user);
+    const result = await signInWithGoogleWorkspace();
+    setFirebaseUser(result.user);
+    setGoogleAccessToken(result.accessToken);
+    try {
+      const idToken = await result.user.getIdToken();
+      const sessionRes = await apiFetch<{ user: User; token: string }>('/api/auth/firebase-session', {
+        method: 'POST',
+        body: JSON.stringify({ idToken }),
+      });
+      setSession(sessionRes.user, sessionRes.token);
+    } catch {
+      // Tetap lanjutkan sesi Firebase meski backend API tidak aktif (mis. hosting statis)
+    }
     notify(`Masuk dengan Google sebagai ${result.user.displayName || result.user.email}.`, 'success');
     setAuthModalOpen(false);
-  }, [notify]);
+    return result.accessToken;
+  }, [notify, setSession]);
+
+  const clearGoogleToken = useCallback(() => {
+    clearGoogleAccessToken();
+    setGoogleAccessToken(null);
+  }, []);
 
   const logout = useCallback(async () => {
     try {
@@ -282,6 +304,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Abaikan kesalahan signOut Firebase
     }
+    clearGoogleAccessToken();
+    setGoogleAccessToken(null);
     setUser(null);
     setMemoryToken(null);
     await refreshBootstrap();
@@ -306,6 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         user,
         firebaseUser,
         firebaseAuthReady,
+        googleAccessToken,
         adminClaimed,
         authLoading,
         settings,
@@ -321,6 +346,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         closeAuthModal,
         setSession,
         signInWithGoogle,
+        clearGoogleToken,
         logout,
         refreshBootstrap,
         refreshSession,
