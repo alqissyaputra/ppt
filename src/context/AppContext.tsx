@@ -110,6 +110,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       document.title = `${data.settings.site_name} — Platform Berbagi & Eksplorasi Presentasi`;
     } catch (err) {
       console.error('Bootstrap error:', err);
+      setMenus((prev) =>
+        prev.length > 0
+          ? prev
+          : [
+              {
+                id: 1,
+                key: 'beranda',
+                label: 'Beranda',
+                href: '/',
+                icon: 'Home',
+                sort_order: 1,
+                is_active: 1,
+                visibility_role: 'both',
+                is_external: 0,
+                is_system: 1,
+              },
+              {
+                id: 2,
+                key: 'galeri',
+                label: 'Galeri PPT',
+                href: '/galeri',
+                icon: 'Presentation',
+                sort_order: 2,
+                is_active: 1,
+                visibility_role: 'both',
+                is_external: 0,
+                is_system: 1,
+              },
+              {
+                id: 3,
+                key: 'kategori',
+                label: 'Kategori',
+                href: '/kategori',
+                icon: 'Layers',
+                sort_order: 3,
+                is_active: 1,
+                visibility_role: 'both',
+                is_external: 0,
+                is_system: 1,
+              },
+              {
+                id: 4,
+                key: 'tentang',
+                label: 'Tentang',
+                href: '/tentang',
+                icon: 'Info',
+                sort_order: 4,
+                is_active: 1,
+                visibility_role: 'both',
+                is_external: 0,
+                is_system: 1,
+              },
+            ]
+      );
     }
   }, []);
 
