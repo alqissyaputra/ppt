@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -16,14 +16,17 @@ function normalizeBase(raw?: string): string | undefined {
   return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
 }
 
-export default defineConfig(({command}) => {
-  const githubRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
-  const envBase = normalizeBase(process.env.VITE_BASE_PATH);
+export default defineConfig(({command, mode}) => {
+  const env = loadEnv(mode, __dirname, '');
+  const githubRepo = (process.env.GITHUB_REPOSITORY || env.GITHUB_REPOSITORY)?.split('/')[1];
+  const envBase = normalizeBase(process.env.VITE_BASE_PATH || env.VITE_BASE_PATH);
+  const isGitHubActions = (process.env.GITHUB_ACTIONS || env.GITHUB_ACTIONS) === 'true';
+
   const base =
     command === 'serve'
       ? '/'
       : envBase ||
-        (process.env.GITHUB_ACTIONS === 'true'
+        (isGitHubActions
           ? githubRepo && !githubRepo.endsWith('.github.io')
             ? `/${githubRepo}/`
             : githubRepo?.endsWith('.github.io')

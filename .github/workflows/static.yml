@@ -29,10 +29,11 @@ jobs:
         id: pages
         uses: actions/configure-pages@v5
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund --legacy-peer-deps
       - name: Build with Vite
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          VITE_API_BASE: ${{ vars.VITE_API_BASE || '' }}
         run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

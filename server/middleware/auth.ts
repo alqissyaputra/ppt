@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import '../env.ts';
 import { db } from '../db.ts';
 
 const RUNTIME_JWT_SECRET =

@@ -1,5 +1,11 @@
 // Token autentikasi hanya disimpan di memori JS (tidak di localStorage/sessionStorage)
 let memoryToken: string | null = null;
+const API_BASE = (import.meta.env.VITE_API_BASE || '').trim().replace(/\/+$/, '');
+
+export function resolveApiUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  return API_BASE ? `${API_BASE}${url.startsWith('/') ? url : `/${url}`}` : url;
+}
 
 export function setMemoryToken(token: string | null): void {
   memoryToken = token;
@@ -37,7 +43,7 @@ export async function apiFetch<T>(
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...options,
     headers,
     credentials: 'include',
@@ -65,7 +71,7 @@ export function uploadWithProgress<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', url, true);
+    xhr.open('POST', resolveApiUrl(url), true);
     xhr.withCredentials = true;
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
     if (memoryToken) {
