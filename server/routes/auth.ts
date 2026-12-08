@@ -49,6 +49,18 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+function isValidUsername(username: string): boolean {
+  return /^[a-zA-Z0-9._-]{3,32}$/.test(username);
+}
+
+function findUserByIdentifier<T>(columns: string, identifier: string): T | undefined {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return undefined;
+  return db
+    .prepare(`SELECT ${columns} FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?`)
+    .get(clean, clean) as T | undefined;
+}
+
 function hashVerificationCode(email: string, code: string): string {
   return crypto.createHash('sha256').update(`${email.toLowerCase()}:${code}`).digest('hex');
 }
@@ -127,37 +139,45 @@ router.post('/admin/claim', authLimiter, (req, res) => {
   }
 
   const name = String(req.body?.name || '').trim();
-  const email = String(req.body?.email || '').trim().toLowerCase();
+  const rawIdentifier = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
+  const rawUsername = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
 
-  if (name.length < 2 || !isValidEmail(email) || password.length < 8) {
+  const isEmail = isValidEmail(rawIdentifier);
+  const derivedUsername = rawUsername || (!isEmail ? rawIdentifier : rawIdentifier.split('@')[0].replace(/[^a-z0-9._-]/g, '').slice(0, 32));
+  const resolvedEmail = isEmail ? rawIdentifier : `${derivedUsername}@akun.lokal`;
+
+  if (name.length < 2 || (!isEmail && !isValidUsername(rawIdentifier)) || password.length < 8) {
     res.status(400).json({
-      error: 'Masukkan nama lengkap, email valid, dan kata sandi minimal 8 karakter.',
+      error: 'Masukkan nama lengkap, username atau email valid, dan kata sandi minimal 8 karakter.',
     });
     return;
   }
 
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  const existing = db
+    .prepare('SELECT id FROM users WHERE LOWER(email) = ? OR (username IS NOT NULL AND LOWER(username) = ?)')
+    .get(resolvedEmail, derivedUsername);
   if (existing) {
-    res.status(409).json({ error: 'Email tersebut sudah digunakan oleh pengguna lain.' });
+    res.status(409).json({ error: 'Username atau email tersebut sudah digunakan oleh pengguna lain.' });
     return;
   }
 
   const hash = bcrypt.hashSync(password, 12);
   const result = db
     .prepare(
-      `INSERT INTO users (name, email, password_hash, role, is_active, email_verified, email_verified_at, bio)
-       VALUES (?, ?, ?, 'admin', 1, 1, datetime('now'), 'Administrator utama platform Galeri PPT.')`
+      `INSERT INTO users (name, username, email, password_hash, role, is_active, email_verified, email_verified_at, bio)
+       VALUES (?, ?, ?, ?, 'admin', 1, 1, datetime('now'), 'Administrator utama platform Galeri PPT.')`
     )
-    .run(name, email, hash);
+    .run(name, isValidUsername(derivedUsername) ? derivedUsername : null, resolvedEmail, hash);
 
   const user = db
     .prepare(
-      'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+      'SELECT id, name, username, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
     )
     .get(Number(result.lastInsertRowid)) as {
     id: number;
     name: string;
+    username: string | null;
     email: string;
     role: 'admin' | 'user';
     is_active: number;
@@ -168,20 +188,31 @@ router.post('/admin/claim', authLimiter, (req, res) => {
 
   const token = signAuthToken({ id: user.id, role: user.role });
   setAuthCookie(res, token);
-  res.status(201).json({ user, token });
+  res.status(201).json({ user: { ...user, has_password: true }, token });
 });
 
-// Daftar akun pengguna baru (wajib verifikasi email sebelum login pertama kali)
+// Daftar akun pengguna baru (bebas menggunakan username atau email apa saja, tidak harus Gmail)
 router.post('/register', authLimiter, async (req, res) => {
   const name = String(req.body?.name || '').trim();
-  const email = String(req.body?.email || '').trim().toLowerCase();
+  const rawUsername = String(req.body?.username || '').trim().toLowerCase();
+  const rawEmail = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
 
   if (name.length < 2 || name.length > 80) {
     res.status(400).json({ error: 'Nama lengkap harus antara 2 hingga 80 karakter.' });
     return;
   }
-  if (!isValidEmail(email)) {
+  if (!rawUsername && !rawEmail) {
+    res.status(400).json({ error: 'Isi minimal username atau alamat email untuk mendaftar.' });
+    return;
+  }
+  if (rawUsername && !isValidUsername(rawUsername)) {
+    res.status(400).json({
+      error: 'Username harus 3–32 karakter dan hanya boleh berisi huruf, angka, titik (.), garis bawah (_), atau strip (-).',
+    });
+    return;
+  }
+  if (rawEmail && !isValidEmail(rawEmail)) {
     res.status(400).json({ error: 'Format alamat email tidak valid.' });
     return;
   }
@@ -190,38 +221,71 @@ router.post('/register', authLimiter, async (req, res) => {
     return;
   }
 
-  const existing = db
-    .prepare('SELECT id, email_verified, is_active FROM users WHERE email = ?')
-    .get(email) as { id: number; email_verified: number; is_active: number } | undefined;
+  const finalUsername = rawUsername || null;
+  const finalEmail = rawEmail || `${rawUsername}@akun.lokal`;
 
-  if (existing) {
-    if (existing.email_verified !== 1 && existing.is_active === 1) {
+  if (finalUsername) {
+    const dupUsername = db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?')
+      .get(finalUsername, finalUsername);
+    if (dupUsername) {
+      res.status(409).json({ error: 'Username sudah dipakai. Silakan pilih username lain.' });
+      return;
+    }
+  }
+
+  const existingEmail = db
+    .prepare('SELECT id, email_verified, is_active FROM users WHERE LOWER(email) = ?')
+    .get(finalEmail) as { id: number; email_verified: number; is_active: number } | undefined;
+
+  if (existingEmail) {
+    if (existingEmail.email_verified !== 1 && existingEmail.is_active === 1 && rawEmail) {
       res.status(409).json({
         error:
           'Email sudah terdaftar namun belum diverifikasi. Masukkan kode verifikasi atau minta kirim ulang kode.',
         requiresVerification: true,
-        email,
+        email: finalEmail,
       });
       return;
     }
-    res.status(409).json({ error: 'Email sudah terdaftar. Silakan masuk atau reset kata sandi.' });
+    res.status(409).json({ error: 'Email atau akun tersebut sudah terdaftar. Silakan masuk atau reset kata sandi.' });
     return;
   }
 
+  const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+  const shouldRequireSmtpVerify = Boolean(rawEmail && smtpConfigured);
   const passwordHash = bcrypt.hashSync(password, 12);
+
   const result = db
     .prepare(
-      `INSERT INTO users (name, email, password_hash, role, is_active, email_verified)
-       VALUES (?, ?, ?, 'user', 1, 0)`
+      `INSERT INTO users (name, username, email, password_hash, role, is_active, email_verified, email_verified_at)
+       VALUES (?, ?, ?, ?, 'user', 1, ?, ${shouldRequireSmtpVerify ? 'NULL' : "datetime('now')"})`
     )
-    .run(name, email, passwordHash);
+    .run(name, finalUsername, finalEmail, passwordHash, shouldRequireSmtpVerify ? 0 : 1);
 
   const userId = Number(result.lastInsertRowid);
-  const verification = await issueEmailVerification(userId, name, email, req);
 
+  if (!shouldRequireSmtpVerify) {
+    const newUser = db
+      .prepare(
+        'SELECT id, name, username, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+      )
+      .get(userId) as Record<string, unknown>;
+    const token = signAuthToken({ id: userId, role: 'user' });
+    setAuthCookie(res, token);
+    res.status(201).json({
+      requiresVerification: false,
+      user: { ...newUser, has_password: true },
+      token,
+      message: 'Pendaftaran berhasil! Anda sudah langsung masuk ke akun.',
+    });
+    return;
+  }
+
+  const verification = await issueEmailVerification(userId, name, finalEmail, req);
   res.status(201).json({
     requiresVerification: true,
-    email,
+    email: finalEmail,
     sentViaSmtp: verification.sentViaSmtp,
     ...(verification.demoVerificationCode
       ? { demoVerificationCode: verification.demoVerificationCode }
@@ -368,47 +432,45 @@ router.post('/resend-verification', authLimiter, async (req, res) => {
   });
 });
 
-// Masuk (Login Pengguna maupun Admin)
+// Masuk (Login Pengguna maupun Admin menggunakan Username atau Email apa saja)
 router.post('/login', authLimiter, (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
+  const identifier = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const requireAdminPortal = Boolean(req.body?.adminPortal);
 
-  if (!isValidEmail(email) || !password) {
-    res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
+  if (!identifier || !password) {
+    res.status(400).json({ error: 'Username/email dan kata sandi wajib diisi.' });
     return;
   }
 
-  const row = db
-    .prepare(
-      'SELECT id, name, email, password_hash, role, is_active, email_verified, avatar_url, bio FROM users WHERE email = ?'
-    )
-    .get(email) as
-    | {
-        id: number;
-        name: string;
-        email: string;
-        password_hash: string;
-        role: 'admin' | 'user';
-        is_active: number;
-        email_verified: number;
-        avatar_url: string | null;
-        bio: string | null;
-      }
-    | undefined;
+  const row = findUserByIdentifier<{
+    id: number;
+    name: string;
+    username: string | null;
+    email: string;
+    password_hash: string;
+    role: 'admin' | 'user';
+    is_active: number;
+    email_verified: number;
+    avatar_url: string | null;
+    bio: string | null;
+  }>(
+    'id, name, username, email, password_hash, role, is_active, email_verified, avatar_url, bio',
+    identifier
+  );
 
   const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const envAdminPassword = process.env.ADMIN_PASSWORD?.trim();
   const matchesEnvAdmin =
-    Boolean(envAdminEmail && envAdminPassword && envAdminPassword !== 'MY_ADMIN_PASSWORD') &&
-    email === envAdminEmail &&
+    Boolean(row && envAdminEmail && envAdminPassword && envAdminPassword !== 'MY_ADMIN_PASSWORD') &&
+    row!.email.toLowerCase() === envAdminEmail &&
     password === envAdminPassword;
 
   const matchesDbHash =
     Boolean(row && row.password_hash.startsWith('$2') && bcrypt.compareSync(password, row.password_hash));
 
   if (!row || (!matchesDbHash && !matchesEnvAdmin)) {
-    res.status(401).json({ error: 'Email atau kata sandi salah.' });
+    res.status(401).json({ error: 'Username/email atau kata sandi salah.' });
     return;
   }
 
@@ -441,6 +503,7 @@ router.post('/login', authLimiter, (req, res) => {
   const user = {
     id: row.id,
     name: row.name,
+    username: row.username,
     email: row.email,
     role: row.role,
     is_active: row.is_active,
@@ -594,24 +657,25 @@ router.post('/logout', (_req, res) => {
   res.json({ message: 'Berhasil keluar dari akun.' });
 });
 
-// Permintaan token reset password (berlaku untuk akun lokal maupun akun Google terverifikasi)
+// Permintaan token reset password (berlaku untuk akun username, email non-Gmail, maupun Google)
 router.post('/forgot-password', authLimiter, (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!isValidEmail(email)) {
-    res.status(400).json({ error: 'Masukkan email yang valid.' });
+  const identifier = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
+  if (!identifier) {
+    res.status(400).json({ error: 'Masukkan username atau email yang terdaftar.' });
     return;
   }
 
-  const user = db
-    .prepare('SELECT id, password_hash, is_active, email_verified FROM users WHERE email = ?')
-    .get(email) as
-    | { id: number; password_hash: string; is_active: number; email_verified: number }
-    | undefined;
+  const user = findUserByIdentifier<{
+    id: number;
+    password_hash: string;
+    is_active: number;
+    email_verified: number;
+  }>('id, password_hash, is_active, email_verified', identifier);
 
   if (!user || user.is_active !== 1 || user.password_hash === '!LOCKED_CURATOR_PROFILE') {
     res.json({
       message:
-        'Jika email terdaftar dan aktif, instruksi reset kata sandi telah diproses.',
+        'Jika akun terdaftar dan aktif, instruksi reset kata sandi telah diproses.',
     });
     return;
   }
@@ -634,25 +698,23 @@ router.post('/forgot-password', authLimiter, (req, res) => {
 
 // Eksekusi reset password dengan token
 router.post('/reset-password', authLimiter, (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
+  const identifier = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
   const token = String(req.body?.token || '').trim();
   const newPassword = String(req.body?.newPassword || '');
 
-  if (!isValidEmail(email) || !token || newPassword.length < 8) {
+  if (!identifier || !token || newPassword.length < 8) {
     res.status(400).json({
-      error: 'Email, token pemulihan, dan kata sandi baru (min. 8 karakter) wajib diisi.',
+      error: 'Username/email, token pemulihan, dan kata sandi baru (min. 8 karakter) wajib diisi.',
     });
     return;
   }
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const user = db
-    .prepare(
-      'SELECT id, reset_token_hash, reset_token_expires_at FROM users WHERE email = ?'
-    )
-    .get(email) as
-    | { id: number; reset_token_hash: string | null; reset_token_expires_at: string | null }
-    | undefined;
+  const user = findUserByIdentifier<{
+    id: number;
+    reset_token_hash: string | null;
+    reset_token_expires_at: string | null;
+  }>('id, reset_token_hash, reset_token_expires_at', identifier);
 
   if (
     !user ||
@@ -679,6 +741,8 @@ router.post('/reset-password', authLimiter, (req, res) => {
 router.put('/profile', requireAuth, requireActiveMenu('profil'), (req: AuthenticatedRequest, res) => {
   const name = String(req.body?.name || '').trim();
   const bio = String(req.body?.bio || '').trim().slice(0, 400);
+  const hasUsernameField = req.body && Object.prototype.hasOwnProperty.call(req.body, 'username');
+  const rawUsername = String(req.body?.username || '').trim().toLowerCase();
   const currentPassword = String(req.body?.currentPassword || '');
   const newPassword = String(req.body?.newPassword || '');
 
@@ -688,6 +752,24 @@ router.put('/profile', requireAuth, requireActiveMenu('profil'), (req: Authentic
   }
 
   const userId = req.user!.id;
+
+  if (hasUsernameField) {
+    if (rawUsername && !isValidUsername(rawUsername)) {
+      res.status(400).json({
+        error: 'Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau strip).',
+      });
+      return;
+    }
+    if (rawUsername) {
+      const dupUsername = db
+        .prepare('SELECT id FROM users WHERE (LOWER(username) = ? OR LOWER(email) = ?) AND id != ?')
+        .get(rawUsername, rawUsername, userId);
+      if (dupUsername) {
+        res.status(409).json({ error: 'Username sudah digunakan pengguna lain.' });
+        return;
+      }
+    }
+  }
 
   if (newPassword) {
     if (newPassword.length < 8) {
@@ -710,19 +792,38 @@ router.put('/profile', requireAuth, requireActiveMenu('profil'), (req: Authentic
       return;
     }
     const newHash = bcrypt.hashSync(newPassword, 12);
-    db.prepare('UPDATE users SET name = ?, bio = ?, password_hash = ? WHERE id = ?').run(
-      name,
-      bio || null,
-      newHash,
-      userId
-    );
+    if (hasUsernameField) {
+      db.prepare('UPDATE users SET name = ?, username = ?, bio = ?, password_hash = ? WHERE id = ?').run(
+        name,
+        rawUsername || null,
+        bio || null,
+        newHash,
+        userId
+      );
+    } else {
+      db.prepare('UPDATE users SET name = ?, bio = ?, password_hash = ? WHERE id = ?').run(
+        name,
+        bio || null,
+        newHash,
+        userId
+      );
+    }
   } else {
-    db.prepare('UPDATE users SET name = ?, bio = ? WHERE id = ?').run(name, bio || null, userId);
+    if (hasUsernameField) {
+      db.prepare('UPDATE users SET name = ?, username = ?, bio = ? WHERE id = ?').run(
+        name,
+        rawUsername || null,
+        bio || null,
+        userId
+      );
+    } else {
+      db.prepare('UPDATE users SET name = ?, bio = ? WHERE id = ?').run(name, bio || null, userId);
+    }
   }
 
   const updatedRow = db
     .prepare(
-      "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
+      "SELECT id, name, username, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
     )
     .get(userId) as Record<string, unknown>;
   const { has_password_int, ...rest } = updatedRow;

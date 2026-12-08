@@ -118,12 +118,14 @@ router.get('/dashboard', (_req, res) => {
 // 2. Kelola Pengguna
 router.get('/users', (req, res) => {
   const q = String(req.query.q || '').trim();
-  const where = q ? "WHERE email != 'kurator@galerippt.id' AND (name LIKE ? OR email LIKE ?)" : "WHERE email != 'kurator@galerippt.id'";
-  const params = q ? [`%${q}%`, `%${q}%`] : [];
+  const where = q
+    ? "WHERE email != 'kurator@galerippt.id' AND (name LIKE ? OR email LIKE ? OR COALESCE(username, '') LIKE ?)"
+    : "WHERE email != 'kurator@galerippt.id'";
+  const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
 
   const users = db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.role, u.is_active, u.email_verified, u.created_at,
+      `SELECT u.id, u.name, u.username, u.email, u.role, u.is_active, u.email_verified, u.created_at,
               (SELECT COUNT(*) FROM presentations p WHERE p.user_id = u.id) as presentation_count
        FROM users u
        ${where}
@@ -132,6 +134,58 @@ router.get('/users', (req, res) => {
     .all(...params);
 
   res.json({ users });
+});
+
+router.post('/users', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const rawUsername = String(req.body?.username || '').trim().toLowerCase();
+  const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const role = req.body?.role === 'admin' ? 'admin' : 'user';
+
+  if (name.length < 2 || name.length > 80) {
+    res.status(400).json({ error: 'Nama lengkap harus antara 2 hingga 80 karakter.' });
+    return;
+  }
+  if (!rawUsername && !rawEmail) {
+    res.status(400).json({ error: 'Isi minimal username atau alamat email.' });
+    return;
+  }
+  if (rawUsername && !/^[a-zA-Z0-9._-]{3,32}$/.test(rawUsername)) {
+    res.status(400).json({
+      error: 'Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau strip).',
+    });
+    return;
+  }
+  if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    res.status(400).json({ error: 'Format alamat email tidak valid.' });
+    return;
+  }
+  if (password.length < 8) {
+    res.status(400).json({ error: 'Kata sandi minimal 8 karakter.' });
+    return;
+  }
+
+  const finalEmail = rawEmail || `${rawUsername}@akun.lokal`;
+  const finalUsername = rawUsername || null;
+
+  const dup = db
+    .prepare(
+      'SELECT id FROM users WHERE LOWER(email) = ? OR (username IS NOT NULL AND ? IS NOT NULL AND LOWER(username) = ?)'
+    )
+    .get(finalEmail, finalUsername, finalUsername || '');
+  if (dup) {
+    res.status(409).json({ error: 'Username atau email tersebut sudah terdaftar.' });
+    return;
+  }
+
+  const hash = bcrypt.hashSync(password, 12);
+  db.prepare(
+    `INSERT INTO users (name, username, email, password_hash, role, is_active, email_verified, email_verified_at)
+     VALUES (?, ?, ?, ?, ?, 1, 1, datetime('now'))`
+  ).run(name, finalUsername, finalEmail, hash, role);
+
+  res.status(201).json({ message: 'Akun pengguna baru berhasil dibuat dan langsung aktif.' });
 });
 
 router.put('/users/:id', (req: AuthenticatedRequest, res) => {

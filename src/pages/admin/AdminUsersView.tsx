@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Ban, CheckCircle2, KeyRound, Loader2, Search, Trash2, X } from 'lucide-react';
+import { Ban, CheckCircle2, KeyRound, Loader2, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
 import { formatDateId } from '../../lib/theme';
 import { useApp } from '../../context/AppContext';
@@ -7,6 +7,7 @@ import { useApp } from '../../context/AppContext';
 interface AdminUserRow {
   id: number;
   name: string;
+  username?: string | null;
   email: string;
   role: 'admin' | 'user';
   is_active: number;
@@ -23,6 +24,13 @@ export function AdminUsersView() {
   const [passwordTarget, setPasswordTarget] = useState<AdminUserRow | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createName, setCreateName] = useState('');
+  const [createUsername, setCreateUsername] = useState('');
+  const [createEmail, setCreateEmail] = useState('');
+  const [createPassword, setCreatePassword] = useState('');
+  const [createRole, setCreateRole] = useState<'user' | 'admin'>('user');
+  const [creatingUser, setCreatingUser] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -85,15 +93,55 @@ export function AdminUsersView() {
     }
   };
 
+  const handleCreateUserSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingUser(true);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: createName,
+          username: createUsername,
+          email: createEmail,
+          password: createPassword,
+          role: createRole,
+        }),
+      });
+      notify(res.message, 'success');
+      setCreateOpen(false);
+      setCreateName('');
+      setCreateUsername('');
+      setCreateEmail('');
+      setCreatePassword('');
+      setCreateRole('user');
+      void loadUsers();
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Gagal membuat akun baru.', 'error');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold text-[var(--color-text)]">
-          Kelola Pengguna
-        </h2>
-        <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-          Cari akun pengguna, ubah peran, sinkronkan kata sandi, aktifkan atau blokir akses, serta hapus akun.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-[var(--color-text)]">
+            Kelola Pengguna
+          </h2>
+          <p className="mt-1 text-sm text-[var(--color-text-muted)]">
+            Cari akun pengguna, buat akun tanpa harus Gmail, ubah peran, sinkronkan kata sandi, serta kelola akses.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 whitespace-nowrap"
+        >
+          <UserPlus className="w-4 h-4" />
+          <span>Tambah Akun</span>
+        </button>
       </div>
 
       <div className="relative max-w-md">
@@ -102,7 +150,7 @@ export function AdminUsersView() {
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Cari nama atau email pengguna..."
+          placeholder="Cari nama, username, atau email pengguna..."
           className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] pl-10 pr-4 py-2 text-sm text-[var(--color-text)]"
         />
       </div>
@@ -138,9 +186,17 @@ export function AdminUsersView() {
                 return (
                   <tr key={u.id} className="hover:bg-[var(--color-surface-muted)]/50">
                     <td className="px-5 py-4">
-                      <p className="font-semibold text-[var(--color-text)]">{u.name}</p>
+                      <p className="font-semibold text-[var(--color-text)]">
+                        {u.name}
+                        {u.username ? (
+                          <span className="ml-2 text-xs font-mono font-normal text-[var(--color-primary)]">
+                            @{u.username}
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="text-xs text-[var(--color-text-muted)]">
-                        {u.email} &middot; Bergabung {formatDateId(u.created_at)}
+                        {u.email.endsWith('@akun.lokal') ? 'Login via username' : u.email} &middot; Bergabung{' '}
+                        {formatDateId(u.created_at)}
                       </p>
                     </td>
                     <td className="px-5 py-4">
@@ -289,6 +345,121 @@ export function AdminUsersView() {
                 >
                   {savingPassword ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   <span>Simpan Sandi Baru</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {createOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-[var(--color-text)]">
+                Tambah Akun Baru
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded-lg p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-surface-muted)]"
+                aria-label="Tutup dialog"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Buat akun langsung dengan username atau email apa saja (tidak harus Gmail).
+            </p>
+            <form onSubmit={handleCreateUserSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
+                  Nama Lengkap
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  placeholder="Contoh: Siti Rahma"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3.5 py-2 text-sm text-[var(--color-text)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
+                  Username
+                </label>
+                <input
+                  type="text"
+                  required={!createEmail.trim()}
+                  minLength={3}
+                  maxLength={32}
+                  value={createUsername}
+                  onChange={(e) => setCreateUsername(e.target.value.replace(/\s+/g, ''))}
+                  placeholder="Contoh: siti.rahma"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3.5 py-2 text-sm text-[var(--color-text)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
+                  Email (Opsional &mdash; bebas domain)
+                </label>
+                <input
+                  type="email"
+                  value={createEmail}
+                  onChange={(e) => setCreateEmail(e.target.value)}
+                  placeholder="Opsional: nama@perusahaan.co.id"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3.5 py-2 text-sm text-[var(--color-text)]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
+                    Kata Sandi (Min. 8)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={createPassword}
+                    onChange={(e) => setCreatePassword(e.target.value)}
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3.5 py-2 text-sm text-[var(--color-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
+                    Peran
+                  </label>
+                  <select
+                    value={createRole}
+                    onChange={(e) => setCreateRole(e.target.value as 'user' | 'admin')}
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-3.5 py-2 text-sm text-[var(--color-text)]"
+                  >
+                    <option value="user">Pengguna</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm text-[var(--color-text)]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingUser}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                >
+                  {creatingUser ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  <span>Buat Akun</span>
                 </button>
               </div>
             </form>

@@ -1,6 +1,7 @@
 export interface User {
   id: number;
   name: string;
+  username?: string | null;
   email: string;
   role: 'admin' | 'user';
   is_active: number;

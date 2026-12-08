@@ -496,6 +496,7 @@ export function CategoriesPage() {
 export function ProfilePage() {
   const { user, openAuthModal, refreshSession, notify } = useApp();
   const [name, setName] = useState(user?.name || '');
+  const [username, setUsername] = useState(user?.username || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -504,6 +505,7 @@ export function ProfilePage() {
   useEffect(() => {
     if (user) {
       setName(user.name);
+      setUsername(user.username || '');
       setBio(user.bio || '');
     }
   }, [user]);
@@ -534,6 +536,7 @@ export function ProfilePage() {
         method: 'PUT',
         body: JSON.stringify({
           name,
+          username,
           bio,
           ...(newPassword ? { currentPassword, newPassword } : {}),
         }),
@@ -549,6 +552,8 @@ export function ProfilePage() {
     }
   };
 
+  const isLocalUsernameAccount = user.email.endsWith('@akun.lokal');
+
   return (
     <div className="mx-auto max-w-2xl px-4 sm:px-6 lg:px-8 py-10 space-y-6">
       <div>
@@ -562,16 +567,33 @@ export function ProfilePage() {
         onSubmit={handleSave}
         className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-8 space-y-5"
       >
-        <div>
-          <label className="block text-sm font-medium text-[var(--color-text)] mb-1">
-            Alamat Email
-          </label>
-          <input
-            type="email"
-            disabled
-            value={user.email}
-            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-2.5 text-sm text-[var(--color-text-muted)]"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-[var(--color-text)] mb-1">
+              Username (Login Tanpa Email)
+            </label>
+            <input
+              type="text"
+              minLength={3}
+              maxLength={32}
+              value={username}
+              onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
+              placeholder="Contoh: budi.santoso"
+              className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-[var(--color-text)] mb-1">
+              Alamat Email
+            </label>
+            <input
+              type="text"
+              disabled
+              value={isLocalUsernameAccount ? 'Tidak tertaut (masuk via username)' : user.email}
+              className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-2.5 text-sm text-[var(--color-text-muted)]"
+            />
+          </div>
         </div>
 
         <div>

@@ -12,6 +12,7 @@ const RUNTIME_JWT_SECRET =
 export interface AuthUser {
   id: number;
   name: string;
+  username?: string | null;
   email: string;
   role: 'admin' | 'user';
   is_active: number;
@@ -104,7 +105,7 @@ export function attachOptionalUser(req: AuthenticatedRequest, _res: Response, ne
     const payload = jwt.verify(token, RUNTIME_JWT_SECRET) as unknown as { sub: number; role: string };
     const row = db
       .prepare(
-        "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
+        "SELECT id, name, username, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
       )
       .get(payload.sub) as (AuthUser & { has_password_int: number }) | undefined;
     if (row && row.is_active === 1 && row.email_verified === 1) {
@@ -134,7 +135,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     const payload = jwt.verify(token, RUNTIME_JWT_SECRET) as unknown as { sub: number; role: string };
     const row = db
       .prepare(
-        "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
+        "SELECT id, name, username, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
       )
       .get(payload.sub) as (AuthUser & { has_password_int: number }) | undefined;
     if (!row) {

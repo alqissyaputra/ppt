@@ -32,6 +32,7 @@ export function initSchema(): void {
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
+      username TEXT,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
@@ -198,6 +199,10 @@ export function initSchema(): void {
   if (!userColNames.has('verification_attempts')) {
     db.exec('ALTER TABLE users ADD COLUMN verification_attempts INTEGER NOT NULL DEFAULT 0');
   }
+  if (!userColNames.has('username')) {
+    db.exec('ALTER TABLE users ADD COLUMN username TEXT');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username)) WHERE username IS NOT NULL;');
 }
 
 export function slugify(text: string): string {

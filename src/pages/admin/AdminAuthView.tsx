@@ -20,14 +20,14 @@ export function AdminAuthView() {
       if (!adminClaimed) {
         const res = await apiFetch<{ user: User; token: string }>('/api/auth/admin/claim', {
           method: 'POST',
-          body: JSON.stringify({ name, email, password }),
+          body: JSON.stringify({ name, identifier: email, email, password }),
         });
         setSession(res.user, res.token);
         notify('Akun administrator pertama berhasil diaktivasi.', 'success');
       } else {
         const res = await apiFetch<{ user: User; token: string }>('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email, password, adminPortal: true }),
+          body: JSON.stringify({ identifier: email, email, password, adminPortal: true }),
         });
         setSession(res.user, res.token);
         notify(`Selamat datang di Dashboard Admin, ${res.user.name}.`, 'success');
@@ -99,14 +99,14 @@ export function AdminAuthView() {
 
           <div>
             <label className="block text-sm font-medium text-[var(--color-text)] mb-1">
-              Email Administrator
+              Username atau Email Administrator
             </label>
             <input
-              type="email"
+              type="text"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@galerippt.id"
+              placeholder="Username atau email admin"
               className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
             />
           </div>

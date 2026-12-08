@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, Lock, Mail, ShieldCheck, User as UserIcon, X } from 'lucide-react';
+import {
+  AtSign,
+  CheckCircle2,
+  Loader2,
+  Lock,
+  Mail,
+  ShieldCheck,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ApiError, apiFetch } from '../lib/api';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -12,7 +21,9 @@ export function AuthModal() {
     useApp();
   const [tab, setTab] = useState<AuthTab>(authModalTab);
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [verifyCode, setVerifyCode] = useState('');
   const [issuedDemoVerifyCode, setIssuedDemoVerifyCode] = useState<string | null>(null);
@@ -95,7 +106,7 @@ export function AuthModal() {
       if (tab === 'login') {
         const res = await apiFetch<{ user: User; token: string }>('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ identifier, email: identifier, password }),
         });
         setSession(res.user, res.token);
         notify(`Selamat datang kembali, ${res.user.name}.`, 'success');
@@ -103,14 +114,23 @@ export function AuthModal() {
       } else if (tab === 'register') {
         const res = await apiFetch<{
           requiresVerification: boolean;
-          email: string;
+          user?: User;
+          token?: string;
+          email?: string;
           sentViaSmtp?: boolean;
           demoVerificationCode?: string;
           message: string;
         }>('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ name, email, password }),
+          body: JSON.stringify({ name, username, email, password }),
         });
+
+        if (!res.requiresVerification && res.user && res.token) {
+          setSession(res.user, res.token);
+          notify(res.message, 'success');
+          closeAuthModal();
+          return;
+        }
 
         setEmail(res.email || email);
         setPassword('');
@@ -132,6 +152,7 @@ export function AuthModal() {
         setIssuedDemoVerifyCode(null);
         setVerifyCode('');
         setPassword('');
+        setIdentifier(res.email || email);
         setEmail(res.email || email);
         setInfoMsg(res.message);
         setTab('login');
@@ -141,7 +162,7 @@ export function AuthModal() {
             '/api/auth/forgot-password',
             {
               method: 'POST',
-              body: JSON.stringify({ email }),
+              body: JSON.stringify({ identifier, email: identifier }),
             }
           );
           setResetRequested(true);
@@ -153,7 +174,7 @@ export function AuthModal() {
         } else {
           const res = await apiFetch<{ message: string }>('/api/auth/reset-password', {
             method: 'POST',
-            body: JSON.stringify({ email, token: resetToken, newPassword }),
+            body: JSON.stringify({ identifier, email: identifier, token: resetToken, newPassword }),
           });
           notify(res.message, 'success');
           setResetRequested(false);
@@ -164,7 +185,7 @@ export function AuthModal() {
       }
     } catch (err) {
       if (err instanceof ApiError && err.data?.requiresVerification) {
-        const pendingEmail = String(err.data.email || email);
+        const pendingEmail = String(err.data.email || identifier || email);
         setEmail(pendingEmail);
         setVerifyCode('');
         setIssuedDemoVerifyCode(null);
@@ -180,13 +201,13 @@ export function AuthModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-8 shadow-xl">
-        <div className="flex items-center justify-between mb-6">
+      <div className="my-6 w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-8 shadow-xl">
+        <div className="flex items-center justify-between mb-5">
           <h2 id="auth-modal-title" className="font-display text-xl font-bold text-[var(--color-text)]">
             {tab === 'login'
               ? 'Masuk ke Akun'
@@ -207,75 +228,53 @@ export function AuthModal() {
         </div>
 
         {tab !== 'verify' ? (
-          <>
-            {/* Tombol Masuk dengan Google (Firebase Auth) */}
-            <GoogleSignInButton
-              loading={googleLoading}
-              onClick={() => void handleGoogleSignIn()}
-              label="Sign in with Google"
-              className="w-full mb-5"
-            />
-
-            <div className="relative mb-5">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-[var(--color-border)]" />
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="bg-[var(--color-surface)] px-3 text-[var(--color-text-muted)]">
-                  atau gunakan email Galeri PPT
-                </span>
-              </div>
-            </div>
-
-            {/* Segmented tabs */}
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-surface-muted)] p-1 mb-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('login');
-                  setErrorMsg(null);
-                  setInfoMsg(null);
-                }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  tab === 'login'
-                    ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                Masuk
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('register');
-                  setErrorMsg(null);
-                  setInfoMsg(null);
-                }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  tab === 'register'
-                    ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                Daftar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('forgot');
-                  setErrorMsg(null);
-                  setInfoMsg(null);
-                }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  tab === 'forgot'
-                    ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                Lupa Sandi
-              </button>
-            </div>
-          </>
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-surface-muted)] p-1 mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setTab('login');
+                setErrorMsg(null);
+                setInfoMsg(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                tab === 'login'
+                  ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              Masuk
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('register');
+                setErrorMsg(null);
+                setInfoMsg(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                tab === 'register'
+                  ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              Daftar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('forgot');
+                setErrorMsg(null);
+                setInfoMsg(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                tab === 'forgot'
+                  ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              Lupa Sandi
+            </button>
+          </div>
         ) : null}
 
         {infoMsg ? (
@@ -372,39 +371,96 @@ export function AuthModal() {
                 </button>
               </div>
             </>
-          ) : (
+          ) : tab === 'register' ? (
             <>
-              {tab === 'register' ? (
-                <div>
-                  <label className="block text-sm font-medium text-[var(--color-text)] mb-1.5">
-                    Nama Lengkap
-                  </label>
-                  <div className="relative">
-                    <UserIcon className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-3" />
-                    <input
-                      type="text"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Contoh: Budi Santoso"
-                      className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] pl-10 pr-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
-                    />
-                  </div>
+              <div>
+                <label className="block text-sm font-medium text-[var(--color-text)] mb-1.5">
+                  Nama Lengkap
+                </label>
+                <div className="relative">
+                  <UserIcon className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Contoh: Budi Santoso"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] pl-10 pr-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+                  />
                 </div>
-              ) : null}
+              </div>
 
               <div>
                 <label className="block text-sm font-medium text-[var(--color-text)] mb-1.5">
-                  Alamat Email
+                  Username
+                </label>
+                <div className="relative">
+                  <AtSign className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required={!email.trim()}
+                    minLength={3}
+                    maxLength={32}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="Contoh: budi.santoso"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] pl-10 pr-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                  Bisa langsung dipakai untuk masuk tanpa memerlukan Gmail.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-[var(--color-text)] mb-1.5">
+                  Email (Opsional &mdash; bebas domain apa saja)
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-3" />
                   <input
                     type="email"
-                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@domain.com"
+                    placeholder="Opsional: nama@yahoo.com / kantor.id"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] pl-10 pr-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-[var(--color-text)] mb-1.5">
+                  Kata Sandi
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] pl-10 pr-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label className="block text-sm font-medium text-[var(--color-text)] mb-1.5">
+                  Username atau Email
+                </label>
+                <div className="relative">
+                  <UserIcon className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="Username atau email apa saja"
                     className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] pl-10 pr-4 py-2.5 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
                   />
                 </div>
@@ -481,7 +537,7 @@ export function AuthModal() {
               {tab === 'login'
                 ? 'Masuk Sekarang'
                 : tab === 'register'
-                  ? 'Daftar & Kirim Verifikasi'
+                  ? 'Daftar Sekarang'
                   : tab === 'verify'
                     ? 'Verifikasi Email'
                     : resetRequested
@@ -490,6 +546,28 @@ export function AuthModal() {
             </span>
           </button>
         </form>
+
+        {tab !== 'verify' ? (
+          <>
+            <div className="relative my-5">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-[var(--color-border)]" />
+              </div>
+              <div className="relative flex justify-center text-xs">
+                <span className="bg-[var(--color-surface)] px-3 text-[var(--color-text-muted)]">
+                  atau masuk dengan Google (opsional)
+                </span>
+              </div>
+            </div>
+
+            <GoogleSignInButton
+              loading={googleLoading}
+              onClick={() => void handleGoogleSignIn()}
+              label="Sign in with Google"
+              className="w-full"
+            />
+          </>
+        ) : null}
       </div>
     </div>
   );
