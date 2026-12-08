@@ -54,6 +54,16 @@ export async function apiFetch<T>(
   const data = isJson ? await res.json() : null;
 
   if (!res.ok) {
+    if (
+      !isJson &&
+      (res.status === 404 || res.status === 405 || res.status === 501 || res.status >= 502)
+    ) {
+      throw new ApiError(
+        'Layanan backend API tidak tersedia pada host statis ini.',
+        res.status,
+        'BACKEND_UNAVAILABLE'
+      );
+    }
     throw new ApiError(
       data?.error || `Permintaan gagal (${res.status})`,
       res.status,

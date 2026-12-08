@@ -9,6 +9,7 @@ import {
 } from '../firebase';
 import { apiFetch, setMemoryToken } from '../lib/api';
 import {
+  buildUserFromFirebaseUser,
   fetchPublicBootstrapFromFirestore,
   isBackendUnavailableError,
 } from '../lib/firestoreSync';
@@ -198,9 +199,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUser(res.user);
       setMemoryToken(res.token);
       setAdminClaimed(res.adminClaimed);
-    } catch {
-      setUser(null);
-      setMemoryToken(null);
+    } catch (err) {
+      if (isBackendUnavailableError(err) && auth.currentUser) {
+        const fallbackUser = await buildUserFromFirebaseUser(auth.currentUser);
+        setUser(fallbackUser);
+        setMemoryToken(null);
+        if (fallbackUser.role === 'admin') {
+          setAdminClaimed(true);
+        }
+      } else {
+        setUser(null);
+        setMemoryToken(null);
+      }
     } finally {
       setAuthLoading(false);
     }
@@ -256,7 +266,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (authLoading || !firebaseAuthReady || !firebaseUser || !firebaseUser.emailVerified) {
+    if (authLoading || !firebaseAuthReady || !firebaseUser) {
       return;
     }
     const fbEmail = (firebaseUser.email || '').trim().toLowerCase();
@@ -266,20 +276,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     syncedFbUidRef.current = firebaseUser.uid;
     void (async () => {
-      try {
-        const idToken = await firebaseUser.getIdToken();
-        const sessionRes = await apiFetch<{ user: User; token: string }>('/api/auth/firebase-session', {
-          method: 'POST',
-          body: JSON.stringify({ idToken }),
-        });
-        setUser(sessionRes.user);
-        setMemoryToken(sessionRes.token);
-        if (sessionRes.user.role === 'admin') {
+      if (firebaseUser.emailVerified) {
+        try {
+          const idToken = await firebaseUser.getIdToken();
+          const sessionRes = await apiFetch<{ user: User; token: string }>('/api/auth/firebase-session', {
+            method: 'POST',
+            body: JSON.stringify({ idToken }),
+          });
+          setUser(sessionRes.user);
+          setMemoryToken(sessionRes.token);
+          if (sessionRes.user.role === 'admin') {
+            setAdminClaimed(true);
+          }
+          await refreshBootstrap();
+          return;
+        } catch (err) {
+          if (!isBackendUnavailableError(err)) {
+            return;
+          }
+        }
+      }
+      if (!user) {
+        const fallbackUser = await buildUserFromFirebaseUser(firebaseUser);
+        setUser(fallbackUser);
+        if (fallbackUser.role === 'admin') {
           setAdminClaimed(true);
         }
-        await refreshBootstrap();
-      } catch {
-        // Biarkan sesi Firebase tetap berjalan jika backend API tidak aktif (hosting statis)
       }
     })();
   }, [authLoading, firebaseAuthReady, firebaseUser, user, refreshBootstrap]);
@@ -329,7 +351,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       setSession(sessionRes.user, sessionRes.token);
     } catch {
-      // Tetap lanjutkan sesi Firebase meski backend API tidak aktif (mis. hosting statis)
+      const fallbackUser = await buildUserFromFirebaseUser(result.user);
+      setSession(fallbackUser, null);
     }
     notify(`Masuk dengan Google sebagai ${result.user.displayName || result.user.email}.`, 'success');
     setAuthModalOpen(false);

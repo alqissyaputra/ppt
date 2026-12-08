@@ -20,13 +20,19 @@ import type {
   Presentation,
   PublicStats,
   SiteSettings,
+  User,
 } from '../types';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'alqissyaputra@gmail.com';
 
 export function isBackendUnavailableError(err: unknown): boolean {
   if (err instanceof ApiError) {
-    return err.code === 'BACKEND_UNAVAILABLE' || err.status === 0 || err.status >= 500;
+    return (
+      err.code === 'BACKEND_UNAVAILABLE' ||
+      err.status === 0 ||
+      err.status === 405 ||
+      err.status >= 500
+    );
   }
   if (err instanceof TypeError) {
     return true;
@@ -45,6 +51,31 @@ export async function isFirebaseAdminUser(fbUser: FirebaseUser | null): Promise<
   } catch {
     return false;
   }
+}
+
+export async function buildUserFromFirebaseUser(fbUser: FirebaseUser): Promise<User> {
+  const isAdmin = await isFirebaseAdminUser(fbUser);
+  const rawEmail = (fbUser.email || '').trim().toLowerCase();
+  const derivedUsername = rawEmail.endsWith('@akun.lokal')
+    ? rawEmail.slice(0, -'@akun.lokal'.length)
+    : null;
+
+  return {
+    id: numericIdFromDocId(fbUser.uid, ''),
+    name:
+      (fbUser.displayName || '').trim() ||
+      derivedUsername ||
+      rawEmail.split('@')[0] ||
+      'Pengguna',
+    username: derivedUsername,
+    email: rawEmail,
+    role: isAdmin ? 'admin' : 'user',
+    is_active: 1,
+    email_verified: fbUser.emailVerified ? 1 : 0,
+    avatar_url: fbUser.photoURL || null,
+    bio: null,
+    has_password: true,
+  };
 }
 
 function numericIdFromDocId(docId: string, prefix: string): number {

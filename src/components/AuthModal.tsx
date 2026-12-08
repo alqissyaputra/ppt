@@ -10,7 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import {
+  loginWithFirebaseEmailPassword,
+  registerWithFirebaseEmailPassword,
+  resetPasswordWithFirebaseEmail,
+} from '../firebase';
 import { ApiError, apiFetch } from '../lib/api';
+import { buildUserFromFirebaseUser, isBackendUnavailableError } from '../lib/firestoreSync';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { User } from '../types';
 
@@ -104,42 +110,66 @@ export function AuthModal() {
     setLoading(true);
     try {
       if (tab === 'login') {
-        const res = await apiFetch<{ user: User; token: string }>('/api/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ identifier, email: identifier, password }),
-        });
-        setSession(res.user, res.token);
-        notify(`Selamat datang kembali, ${res.user.name}.`, 'success');
-        closeAuthModal();
-      } else if (tab === 'register') {
-        const res = await apiFetch<{
-          requiresVerification: boolean;
-          user?: User;
-          token?: string;
-          email?: string;
-          sentViaSmtp?: boolean;
-          demoVerificationCode?: string;
-          message: string;
-        }>('/api/auth/register', {
-          method: 'POST',
-          body: JSON.stringify({ name, username, email, password }),
-        });
-
-        if (!res.requiresVerification && res.user && res.token) {
+        try {
+          const res = await apiFetch<{ user: User; token: string }>('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ identifier, email: identifier, password }),
+          });
           setSession(res.user, res.token);
-          notify(res.message, 'success');
+          notify(`Selamat datang kembali, ${res.user.name}.`, 'success');
           closeAuthModal();
-          return;
+        } catch (err) {
+          if (isBackendUnavailableError(err)) {
+            const fbUser = await loginWithFirebaseEmailPassword(identifier, password);
+            const fallbackUser = await buildUserFromFirebaseUser(fbUser);
+            setSession(fallbackUser, null);
+            notify(`Selamat datang kembali, ${fallbackUser.name}.`, 'success');
+            closeAuthModal();
+            return;
+          }
+          throw err;
         }
+      } else if (tab === 'register') {
+        try {
+          const res = await apiFetch<{
+            requiresVerification: boolean;
+            user?: User;
+            token?: string;
+            email?: string;
+            sentViaSmtp?: boolean;
+            demoVerificationCode?: string;
+            message: string;
+          }>('/api/auth/register', {
+            method: 'POST',
+            body: JSON.stringify({ name, username, email, password }),
+          });
 
-        setEmail(res.email || email);
-        setPassword('');
-        setVerifyCode('');
-        setSentViaSmtp(Boolean(res.sentViaSmtp));
-        setIssuedDemoVerifyCode(res.demoVerificationCode || null);
-        setInfoMsg(res.message);
-        setTab('verify');
-        notify(res.message, 'info');
+          if (!res.requiresVerification && res.user && res.token) {
+            setSession(res.user, res.token);
+            notify(res.message, 'success');
+            closeAuthModal();
+            return;
+          }
+
+          setEmail(res.email || email);
+          setPassword('');
+          setVerifyCode('');
+          setSentViaSmtp(Boolean(res.sentViaSmtp));
+          setIssuedDemoVerifyCode(res.demoVerificationCode || null);
+          setInfoMsg(res.message);
+          setTab('verify');
+          notify(res.message, 'info');
+        } catch (err) {
+          if (isBackendUnavailableError(err)) {
+            const fbUser = await registerWithFirebaseEmailPassword(name, username, email, password);
+            const fallbackUser = await buildUserFromFirebaseUser(fbUser);
+            setSession(fallbackUser, null);
+            notify(`Pendaftaran berhasil! Selamat datang, ${fallbackUser.name}.`, 'success');
+            closeAuthModal();
+            return;
+          }
+          throw err;
+        }
       } else if (tab === 'verify') {
         const res = await apiFetch<{ verified: boolean; email: string; message: string }>(
           '/api/auth/verify-email',
@@ -158,19 +188,29 @@ export function AuthModal() {
         setTab('login');
       } else if (tab === 'forgot') {
         if (!resetRequested) {
-          const res = await apiFetch<{ message: string; demoResetToken?: string }>(
-            '/api/auth/forgot-password',
-            {
-              method: 'POST',
-              body: JSON.stringify({ identifier, email: identifier }),
+          try {
+            const res = await apiFetch<{ message: string; demoResetToken?: string }>(
+              '/api/auth/forgot-password',
+              {
+                method: 'POST',
+                body: JSON.stringify({ identifier, email: identifier }),
+              }
+            );
+            setResetRequested(true);
+            if (res.demoResetToken) {
+              setIssuedDemoToken(res.demoResetToken);
+              setResetToken(res.demoResetToken);
             }
-          );
-          setResetRequested(true);
-          if (res.demoResetToken) {
-            setIssuedDemoToken(res.demoResetToken);
-            setResetToken(res.demoResetToken);
+            notify(res.message, 'info');
+          } catch (err) {
+            if (isBackendUnavailableError(err)) {
+              const msg = await resetPasswordWithFirebaseEmail(identifier);
+              setInfoMsg(msg);
+              notify(msg, 'success');
+              return;
+            }
+            throw err;
           }
-          notify(res.message, 'info');
         } else {
           const res = await apiFetch<{ message: string }>('/api/auth/reset-password', {
             method: 'POST',
@@ -192,7 +232,7 @@ export function AuthModal() {
         setErrorMsg(err.message);
         setTab('verify');
       } else {
-        setErrorMsg(err instanceof ApiError ? err.message : 'Terjadi kesalahan pada server.');
+        setErrorMsg(err instanceof Error ? err.message : 'Terjadi kesalahan pada server.');
       }
     } finally {
       setLoading(false);

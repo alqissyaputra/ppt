@@ -1,16 +1,33 @@
 import React, { useState } from 'react';
+import { signOut } from 'firebase/auth';
 import { ArrowLeft, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ApiError, apiFetch } from '../../lib/api';
+import { auth, loginWithFirebaseEmailPassword } from '../../firebase';
+import { apiFetch } from '../../lib/api';
+import { buildUserFromFirebaseUser, isBackendUnavailableError } from '../../lib/firestoreSync';
+import { GoogleSignInButton } from '../../components/GoogleSignInButton';
 import type { User } from '../../types';
 
 export function AdminAuthView() {
-  const { adminClaimed, setSession, navigate, notify } = useApp();
+  const { adminClaimed, setSession, signInWithGoogle, navigate, notify } = useApp();
   const [name, setName] = useState('Administrator Galeri PPT');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleGoogleAdminSignIn = async () => {
+    setErrorMsg(null);
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal masuk dengan Google Admin.');
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,7 +50,23 @@ export function AdminAuthView() {
         notify(`Selamat datang di Dashboard Admin, ${res.user.name}.`, 'success');
       }
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Autentikasi admin gagal.');
+      if (isBackendUnavailableError(err)) {
+        try {
+          const fbUser = await loginWithFirebaseEmailPassword(email, password);
+          const fallbackUser = await buildUserFromFirebaseUser(fbUser);
+          if (fallbackUser.role !== 'admin') {
+            await signOut(auth).catch(() => {});
+            setErrorMsg('Akun ini tidak memiliki hak akses administrator.');
+            return;
+          }
+          setSession(fallbackUser, null);
+          notify(`Selamat datang di Dashboard Admin, ${fallbackUser.name}.`, 'success');
+        } catch (fbErr) {
+          setErrorMsg(fbErr instanceof Error ? fbErr.message : 'Autentikasi admin gagal.');
+        }
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Autentikasi admin gagal.');
+      }
     } finally {
       setLoading(false);
     }
@@ -135,6 +168,24 @@ export function AdminAuthView() {
             <span>{adminClaimed ? 'Masuk ke Panel Admin' : 'Aktifkan Akun Admin'}</span>
           </button>
         </form>
+
+        <div className="relative">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-[var(--color-border)]" />
+          </div>
+          <div className="relative flex justify-center text-xs">
+            <span className="bg-[var(--color-surface)] px-3 text-[var(--color-text-muted)]">
+              atau masuk dengan Google Admin (opsional)
+            </span>
+          </div>
+        </div>
+
+        <GoogleSignInButton
+          loading={googleLoading}
+          onClick={() => void handleGoogleAdminSignIn()}
+          label="Sign in with Google"
+          className="w-full"
+        />
       </div>
     </div>
   );

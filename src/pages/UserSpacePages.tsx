@@ -12,7 +12,9 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { updateProfile } from 'firebase/auth';
 import { useApp } from '../context/AppContext';
+import { auth } from '../firebase';
 import { ApiError, apiFetch } from '../lib/api';
 import {
   deletePresentationFromFirestore,
@@ -546,7 +548,13 @@ export function ProfilePage() {
       setNewPassword('');
       notify(res.message, 'success');
     } catch (err) {
-      notify(err instanceof ApiError ? err.message : 'Gagal memperbarui profil.', 'error');
+      if (isBackendUnavailableError(err) && auth.currentUser) {
+        await updateProfile(auth.currentUser, { displayName: name.trim() });
+        await refreshSession();
+        notify('Nama tampilan profil berhasil diperbarui.', 'success');
+      } else {
+        notify(err instanceof ApiError ? err.message : 'Gagal memperbarui profil.', 'error');
+      }
     } finally {
       setSaving(false);
     }

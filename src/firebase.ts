@@ -1,9 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
+  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -84,6 +88,102 @@ export async function signInWithGoogleWorkspace(): Promise<{
     };
   } finally {
     isSigningIn = false;
+  }
+}
+
+export function firebaseEmailFromIdentifier(identifier: string): string {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  const sanitized = clean.replace(/[^a-zA-Z0-9._-]/g, '');
+  return sanitized ? `${sanitized}@akun.lokal` : '';
+}
+
+export function mapFirebaseAuthError(err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Username/email atau kata sandi salah.';
+    case 'auth/email-already-in-use':
+      return 'Username atau alamat email tersebut sudah terdaftar.';
+    case 'auth/weak-password':
+      return 'Kata sandi terlalu lemah. Gunakan minimal 8 karakter.';
+    case 'auth/invalid-email':
+      return 'Format username atau email tidak valid.';
+    case 'auth/operation-not-allowed':
+    case 'auth/admin-restricted-operation':
+      return 'Login sandi pada host statis belum diaktifkan di Firebase. Silakan klik "Sign in with Google" di bawah untuk masuk.';
+    case 'auth/too-many-requests':
+      return 'Terlalu banyak percobaan. Silakan tunggu beberapa saat lalu coba lagi.';
+    case 'auth/network-request-failed':
+      return 'Koneksi jaringan ke layanan autentikasi terputus.';
+    default:
+      return err instanceof Error ? err.message : 'Autentikasi gagal.';
+  }
+}
+
+export async function loginWithFirebaseEmailPassword(
+  identifier: string,
+  password: string
+): Promise<FirebaseUser> {
+  const targetEmail = firebaseEmailFromIdentifier(identifier);
+  if (!targetEmail) {
+    throw new Error('Masukkan username atau alamat email yang valid.');
+  }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, targetEmail, password);
+    if (cred.user.emailVerified) {
+      void syncFirebaseUserProfile(cred.user).catch(() => {});
+    }
+    return cred.user;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function registerWithFirebaseEmailPassword(
+  name: string,
+  username: string,
+  email: string,
+  password: string
+): Promise<FirebaseUser> {
+  const cleanName = name.trim();
+  const cleanUsername = username.trim().toLowerCase().replace(/\s+/g, '');
+  const cleanEmail = email.trim().toLowerCase();
+  if (cleanName.length < 2) {
+    throw new Error('Nama lengkap minimal 2 karakter.');
+  }
+  if (!cleanUsername && !cleanEmail) {
+    throw new Error('Isi minimal username atau alamat email.');
+  }
+  if (cleanUsername && !/^[a-zA-Z0-9._-]{3,32}$/.test(cleanUsername)) {
+    throw new Error('Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau strip).');
+  }
+  const targetEmail = cleanEmail || `${cleanUsername}@akun.lokal`;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, targetEmail, password);
+    await updateProfile(cred.user, { displayName: cleanName });
+    return cred.user;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function resetPasswordWithFirebaseEmail(identifier: string): Promise<string> {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean.includes('@') || clean.endsWith('@akun.lokal')) {
+    throw new Error(
+      'Pemulihan kata sandi pada host statis memerlukan alamat email aktif (bukan username saja).'
+    );
+  }
+  try {
+    await sendPasswordResetEmail(auth, clean);
+    return `Tautan pemulihan kata sandi telah dikirim ke ${clean}.`;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
   }
 }
 
