@@ -71,14 +71,39 @@ export async function runSeed(): Promise<void> {
   const envAdminPassword = process.env.ADMIN_PASSWORD?.trim();
   const envAdminName = process.env.ADMIN_NAME?.trim() || 'Administrator Galeri PPT';
 
-  if (envAdminEmail && envAdminPassword && envAdminPassword !== 'MY_ADMIN_PASSWORD') {
-    const existingAdmin = db.prepare('SELECT id FROM users WHERE email = ?').get(envAdminEmail) as { id: number } | undefined;
+  if (envAdminEmail && envAdminPassword && envAdminPassword.length >= 8 && envAdminPassword !== 'MY_ADMIN_PASSWORD') {
+    const existingAdmin = db
+      .prepare('SELECT id, password_hash, role, is_active, email_verified FROM users WHERE email = ?')
+      .get(envAdminEmail) as
+      | { id: number; password_hash: string; role: string; is_active: number; email_verified: number }
+      | undefined;
     if (!existingAdmin) {
       const hash = bcrypt.hashSync(envAdminPassword, 12);
       db.prepare(`
         INSERT INTO users (name, email, password_hash, role, is_active, email_verified, email_verified_at, bio)
         VALUES (?, ?, ?, 'admin', 1, 1, datetime('now'), 'Pengelola utama platform Galeri PPT.')
       `).run(envAdminName, envAdminEmail, hash);
+    } else {
+      const passwordMatches =
+        existingAdmin.password_hash.startsWith('$2') &&
+        bcrypt.compareSync(envAdminPassword, existingAdmin.password_hash);
+      if (
+        !passwordMatches ||
+        existingAdmin.role !== 'admin' ||
+        existingAdmin.is_active !== 1 ||
+        existingAdmin.email_verified !== 1
+      ) {
+        const nextHash = passwordMatches ? existingAdmin.password_hash : bcrypt.hashSync(envAdminPassword, 12);
+        db.prepare(`
+          UPDATE users
+          SET password_hash = ?,
+              role = 'admin',
+              is_active = 1,
+              email_verified = 1,
+              email_verified_at = COALESCE(email_verified_at, datetime('now'))
+          WHERE id = ?
+        `).run(nextHash, existingAdmin.id);
+      }
     }
   }
 

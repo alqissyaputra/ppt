@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Download, Eye, FileSliders, Heart, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ApiError, apiFetch } from '../lib/api';
+import { syncFavoriteToFirestore } from '../lib/firestoreSync';
 import type { Presentation } from '../types';
 
 interface PresentationCardProps {
@@ -30,6 +31,9 @@ export function PresentationCard({ item, onFavoriteChanged }: PresentationCardPr
       );
       setFavorited(res.favorited);
       onFavoriteChanged?.(item.id, res.favorited);
+      void syncFavoriteToFirestore(item, res.favorited).catch((err) => {
+        console.error('Sinkronisasi favorit ke Cloud gagal:', err);
+      });
       notify(res.message, 'success');
     } catch (err) {
       notify(err instanceof ApiError ? err.message : 'Gagal memperbarui favorit.', 'error');

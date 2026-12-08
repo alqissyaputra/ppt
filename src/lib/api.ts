@@ -50,7 +50,8 @@ export async function apiFetch<T>(
   });
 
   const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : null;
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json() : null;
 
   if (!res.ok) {
     throw new ApiError(
@@ -58,6 +59,14 @@ export async function apiFetch<T>(
       res.status,
       data?.code,
       data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined
+    );
+  }
+
+  if (!isJson || data === null) {
+    throw new ApiError(
+      'Layanan backend API tidak tersedia pada host ini.',
+      503,
+      'BACKEND_UNAVAILABLE'
     );
   }
 

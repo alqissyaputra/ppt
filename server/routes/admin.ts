@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { db, PATHS, slugify } from '../db.ts';
 import { AuthenticatedRequest, requireAdmin } from '../middleware/auth.ts';
@@ -162,6 +163,28 @@ router.put('/users/:id', (req: AuthenticatedRequest, res) => {
         ? 1
         : 0
       : existing.email_verified;
+
+  const newPassword = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+  if (newPassword) {
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+    const nextHash = bcrypt.hashSync(newPassword, 12);
+    db.prepare(
+      `UPDATE users
+       SET role = ?,
+           is_active = ?,
+           email_verified = ?,
+           email_verified_at = CASE WHEN ? = 1 AND email_verified_at IS NULL THEN datetime('now') ELSE email_verified_at END,
+           password_hash = ?,
+           reset_token_hash = NULL,
+           reset_token_expires_at = NULL
+       WHERE id = ?`
+    ).run(nextRole, nextActive, nextVerified, nextVerified, nextHash, targetId);
+    res.json({ message: 'Kata sandi dan data pengguna berhasil disinkronkan.' });
+    return;
+  }
 
   db.prepare(
     `UPDATE users
@@ -340,7 +363,33 @@ router.put('/presentations/:id', (req, res) => {
      WHERE id = ?`
   ).run(title, description, categoryId, visibility, moderationStatus, isFeatured, id);
 
-  res.json({ message: 'Status dan detail presentasi diperbarui.' });
+  const updatedRow = db
+    .prepare(
+      `SELECT p.id, p.user_id, p.title, p.slug, p.description, p.category_id,
+              p.source_type, p.external_url, p.embed_url,
+              p.file_name, p.file_size, p.thumbnail_path, p.pdf_preview_path,
+              p.slide_count, p.visibility, p.moderation_status, p.is_featured,
+              p.view_count, p.download_count, p.created_at, p.updated_at,
+              u.name as author_name, u.email as author_email,
+              c.name as category_name, c.slug as category_slug,
+              pc.name as parent_category_name
+       FROM presentations p
+       JOIN users u ON u.id = p.user_id
+       JOIN categories c ON c.id = p.category_id
+       LEFT JOIN categories pc ON pc.id = c.parent_id
+       WHERE p.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  const tags = db
+    .prepare(
+      `SELECT t.id, t.name, t.slug FROM tags t JOIN presentation_tags pt ON pt.tag_id = t.id WHERE pt.presentation_id = ?`
+    )
+    .all(id);
+
+  res.json({
+    presentation: updatedRow ? { ...updatedRow, tags } : null,
+    message: 'Status dan detail presentasi diperbarui.',
+  });
 });
 
 router.delete('/presentations/:id', (req, res) => {
@@ -443,8 +492,11 @@ router.post('/categories', (req, res) => {
       'INSERT INTO categories (name, slug, description, parent_id, sort_order) VALUES (?, ?, ?, ?, ?)'
     )
     .run(name, slug, description || null, parentId, maxOrder.maxOrder + 1);
+  const catId = Number(info.lastInsertRowid);
+  const createdCategory = db.prepare('SELECT * FROM categories WHERE id = ?').get(catId);
   res.status(201).json({
-    id: Number(info.lastInsertRowid),
+    id: catId,
+    category: createdCategory,
     message: parentId ? 'Sub kategori baru ditambahkan.' : 'Kategori utama baru ditambahkan.',
   });
 });
@@ -528,7 +580,8 @@ router.put('/categories/:id', (req, res) => {
       id
     );
   }
-  res.json({ message: 'Kategori berhasil diperbarui.' });
+  const updatedCategory = db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
+  res.json({ category: updatedCategory, message: 'Kategori berhasil diperbarui.' });
 });
 
 router.delete('/categories/:id', (req, res) => {
@@ -592,12 +645,13 @@ router.post('/menus', (req, res) => {
     maxOrder: number;
   };
 
-  db.prepare(
+  const menuInsert = db.prepare(
     `INSERT INTO menus (key, label, href, icon, sort_order, is_active, visibility_role, is_external, is_system)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
   ).run(key, label, safeHref, icon, maxOrder.maxOrder + 1, isActive, visibilityRole, isExternal ? 1 : 0);
 
-  res.status(201).json({ message: 'Menu baru berhasil ditambahkan.' });
+  const createdMenu = db.prepare('SELECT * FROM menus WHERE id = ?').get(Number(menuInsert.lastInsertRowid));
+  res.status(201).json({ menu: createdMenu, message: 'Menu baru berhasil ditambahkan.' });
 });
 
 router.put('/menus/reorder', (req, res) => {
@@ -661,7 +715,8 @@ router.put('/menus/:id', (req, res) => {
      WHERE id = ?`
   ).run(label, icon, nextHref, isActive, visibilityRole, isExternal ? 1 : 0, id);
 
-  res.json({ message: 'Pengaturan menu berhasil disimpan.' });
+  const updatedMenu = db.prepare('SELECT * FROM menus WHERE id = ?').get(id);
+  res.json({ menu: updatedMenu, message: 'Pengaturan menu berhasil disimpan.' });
 });
 
 router.delete('/menus/:id', (req, res) => {

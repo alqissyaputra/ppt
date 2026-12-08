@@ -16,6 +16,13 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ApiError, apiFetch } from '../lib/api';
+import {
+  deletePresentationFromFirestore,
+  fetchPresentationDetailFromFirestore,
+  fetchPublicCategoriesFromFirestore,
+  isBackendUnavailableError,
+  syncFavoriteToFirestore,
+} from '../lib/firestoreSync';
 import { parseGoogleSlidesUrl } from '../lib/googleSlides';
 import { formatBytes, formatDateId } from '../lib/theme';
 import { EditPresentationModal } from '../components/EditPresentationModal';
@@ -44,6 +51,18 @@ export function DetailPage({ slugOrId }: { slugOrId: string }) {
       setCategories(catRes.categories);
       setActiveSlideIdx(0);
     } catch (err) {
+      if (isBackendUnavailableError(err)) {
+        const [fbPres, fbCats] = await Promise.all([
+          fetchPresentationDetailFromFirestore(slugOrId),
+          fetchPublicCategoriesFromFirestore(),
+        ]);
+        if (fbPres) {
+          setItem(fbPres);
+          setCategories(fbCats);
+          setActiveSlideIdx(0);
+          return;
+        }
+      }
       setErrorMsg(
         err instanceof ApiError ? err.message : 'Gagal memuat detail presentasi.'
       );
@@ -92,6 +111,9 @@ export function DetailPage({ slugOrId }: { slugOrId: string }) {
         { method: 'POST' }
       );
       setItem({ ...item, is_favorited: res.favorited });
+      void syncFavoriteToFirestore(item, res.favorited).catch((err) => {
+        console.error('Sinkronisasi favorit ke Cloud gagal:', err);
+      });
       notify(res.message, 'success');
     } catch (err) {
       notify(err instanceof ApiError ? err.message : 'Gagal memperbarui favorit.', 'error');
@@ -130,6 +152,9 @@ export function DetailPage({ slugOrId }: { slugOrId: string }) {
     if (!item) return;
     try {
       await apiFetch(`/api/presentations/${item.id}`, { method: 'DELETE' });
+      await deletePresentationFromFirestore(item.id).catch((err) => {
+        console.error('Hapus PPT di Cloud gagal:', err);
+      });
       notify('Presentasi berhasil dihapus.', 'success');
       navigate('/ppt-saya');
     } catch (err) {

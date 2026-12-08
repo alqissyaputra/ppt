@@ -133,6 +133,34 @@ function attachPresentationExtras(rows: Array<Record<string, unknown>>, currentU
   });
 }
 
+function getPresentationDto(id: number, currentUserId?: number) {
+  const row = db
+    .prepare(
+      `SELECT p.*, u.name as author_name, u.bio as author_bio,
+              c.name as category_name, c.slug as category_slug,
+              pc.name as parent_category_name, pc.slug as parent_category_slug
+       FROM presentations p
+       JOIN users u ON u.id = p.user_id
+       JOIN categories c ON c.id = p.category_id
+       LEFT JOIN categories pc ON pc.id = c.parent_id
+       WHERE p.id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const [enriched] = attachPresentationExtras([row], currentUserId);
+  let slides = [];
+  try {
+    slides = row.slides_json ? JSON.parse(String(row.slides_json)) : [];
+  } catch {
+    slides = [];
+  }
+  const { slides_json: _omitted, ...rest } = enriched as Record<string, unknown>;
+  return {
+    ...rest,
+    slides,
+  };
+}
+
 // Daftar presentasi publik untuk Galeri PPT (dengan pencarian, filter kategori/tag, urutan, paginasi)
 router.get('/', requireActiveMenu('galeri'), (req: AuthenticatedRequest, res) => {
   const search = String(req.query.q || '').trim();
@@ -431,10 +459,12 @@ router.post(
         linkTag.run(presId, tagRow.id);
       }
 
+      const createdDto = getPresentationDto(presId, req.user!.id);
       res.status(201).json({
         id: presId,
         slug: uniqueSlug,
         moderation_status: moderationStatus,
+        presentation: createdDto,
         message:
           moderationStatus === 'pending'
             ? 'Tautan Google Slides berhasil ditambahkan dan menunggu persetujuan admin.'
@@ -580,10 +610,12 @@ router.post(
           linkTag.run(presId, tagRow.id);
         }
 
+        const createdDto = getPresentationDto(presId, req.user!.id);
         res.status(201).json({
           id: presId,
           slug: uniqueSlug,
           moderation_status: moderationStatus,
+          presentation: createdDto,
           message:
             moderationStatus === 'pending'
               ? 'Presentasi berhasil diunggah dan sedang menunggu persetujuan admin.'
@@ -667,7 +699,11 @@ router.put('/:id', requireAuth, (req: AuthenticatedRequest, res) => {
     }
   }
 
-  res.json({ message: 'Presentasi berhasil diperbarui.' });
+  const updatedDto = getPresentationDto(id, req.user!.id);
+  res.json({
+    presentation: updatedDto,
+    message: 'Presentasi berhasil diperbarui.',
+  });
 });
 
 // Hapus presentasi milik sendiri (atau oleh admin)

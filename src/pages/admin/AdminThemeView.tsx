@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Moon, RotateCcw, Save, Sun } from 'lucide-react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../../firebase';
 import { apiFetch, ApiError } from '../../lib/api';
+import { syncSiteSettingsToFirestore } from '../../lib/firestoreSync';
 import {
   applyThemeToDocument,
   getContrastRatio,
@@ -61,30 +60,6 @@ export function AdminThemeView() {
     }
   };
 
-  const syncSiteSettingsToFirestore = async (next: NonNullable<typeof settings>) => {
-    if (!auth.currentUser) return;
-    const path = 'siteSettings/main';
-    try {
-      await setDoc(doc(db, 'siteSettings', 'main'), {
-        siteName: next.site_name.slice(0, 60),
-        siteDescription: (next.site_description || '').slice(0, 300),
-        maxUploadMb: Math.min(100, Math.max(1, Number(next.max_upload_mb) || 25)),
-        allowedFormats: (next.allowed_formats || '.ppt,.pptx').slice(0, 40),
-        requireModeration: next.require_moderation === 1,
-        themePreset: next.theme_preset.slice(0, 40),
-        themeMode: next.theme_mode,
-        colorPrimary: next.color_primary,
-        colorSecondary: next.color_secondary,
-        colorAccent: next.color_accent,
-        colorBackground: next.color_background,
-        colorText: next.color_text,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    }
-  };
-
   const handleSaveTheme = async () => {
     setSaving(true);
     try {
@@ -105,9 +80,9 @@ export function AdminThemeView() {
       );
       if (res.settings) {
         applyThemeToDocument(res.settings);
-        if (auth.currentUser?.email === 'alqissyaputra@gmail.com') {
-          await syncSiteSettingsToFirestore(res.settings);
-        }
+        await syncSiteSettingsToFirestore(res.settings).catch((err) => {
+          console.error('Sinkronisasi tema ke Cloud gagal:', err);
+        });
       }
       await refreshBootstrap();
       notify(res.message, 'success');
@@ -126,6 +101,9 @@ export function AdminThemeView() {
         { method: 'POST' }
       );
       applyThemeToDocument(res.settings);
+      await syncSiteSettingsToFirestore(res.settings).catch((err) => {
+        console.error('Sinkronisasi reset tema ke Cloud gagal:', err);
+      });
       await refreshBootstrap();
       notify(res.message, 'info');
     } catch (err) {

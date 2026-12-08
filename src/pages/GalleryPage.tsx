@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileX, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ApiError, apiFetch } from '../lib/api';
+import {
+  fetchPublicCategoriesFromFirestore,
+  fetchPublicPresentationsFromFirestore,
+  isBackendUnavailableError,
+} from '../lib/firestoreSync';
 import { PresentationCard } from '../components/PresentationCard';
 import type { Category, Presentation } from '../types';
 
@@ -51,8 +56,11 @@ export function GalleryPage() {
       try {
         const res = await apiFetch<{ categories: Category[] }>('/api/public/categories');
         setCategories(res.categories);
-      } catch {
-        // Abaikan
+      } catch (err) {
+        if (isBackendUnavailableError(err)) {
+          const fbCats = await fetchPublicCategoriesFromFirestore();
+          setCategories(fbCats);
+        }
       }
     })();
   }, []);
@@ -83,6 +91,21 @@ export function GalleryPage() {
         setTotalPages(res.pagination.totalPages);
       } catch (err) {
         if (!active) return;
+        if (isBackendUnavailableError(err)) {
+          const fbItems = await fetchPublicPresentationsFromFirestore({
+            q: debouncedQuery,
+            categorySlug,
+            tagSlug,
+            sort,
+          });
+          if (!active) return;
+          const pageSize = 9;
+          const paged = fbItems.slice((page - 1) * pageSize, page * pageSize);
+          setItems(paged);
+          setTotal(fbItems.length);
+          setTotalPages(Math.max(1, Math.ceil(fbItems.length / pageSize)));
+          return;
+        }
         setErrorMsg(
           err instanceof ApiError ? err.message : 'Gagal memuat daftar presentasi.'
         );

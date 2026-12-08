@@ -79,10 +79,11 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['name', 'slug', 'sortOrder', 'createdAt'])
-        && data.keys().hasOnly(['name', 'slug', 'description', 'sortOrder', 'createdAt'])
+        && data.keys().hasOnly(['name', 'slug', 'description', 'parentId', 'sortOrder', 'createdAt'])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
         && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
         && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('parentId' in data) || data.parentId == null || isValidId(data.parentId))
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp;
     }
@@ -100,7 +101,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'authorName', 'categoryId', 'title', 'slug',
-          'description', 'fileName', 'fileSize', 'slideCount', 'tags',
+          'description', 'sourceType', 'externalUrl', 'embedUrl', 'thumbnailPath',
+          'fileName', 'fileSize', 'slideCount', 'tags',
           'visibility', 'moderationStatus', 'isFeatured',
           'viewCount', 'downloadCount', 'createdAt', 'updatedAt'
         ])
@@ -110,6 +112,10 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 150
         && data.slug is string && data.slug.size() >= 3 && data.slug.size() <= 180
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && (!('sourceType' in data) || data.sourceType in ['upload', 'google_slides'])
+        && (!('externalUrl' in data) || (data.externalUrl is string && data.externalUrl.size() <= 500))
+        && (!('embedUrl' in data) || (data.embedUrl is string && data.embedUrl.size() <= 500))
+        && (!('thumbnailPath' in data) || (data.thumbnailPath is string && data.thumbnailPath.size() <= 500))
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
         && data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 104857600
         && data.slideCount is number && data.slideCount >= 1 && data.slideCount <= 500
@@ -160,12 +166,13 @@ service cloud.firestore {
           'colorBackground', 'colorText', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'siteName', 'siteDescription', 'maxUploadMb', 'allowedFormats',
+          'siteName', 'siteLogo', 'siteDescription', 'maxUploadMb', 'allowedFormats',
           'requireModeration', 'themePreset', 'themeMode',
           'colorPrimary', 'colorSecondary', 'colorAccent',
           'colorBackground', 'colorText', 'updatedAt'
         ])
         && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
+        && (!('siteLogo' in data) || (data.siteLogo is string && data.siteLogo.size() <= 500))
         && data.siteDescription is string && data.siteDescription.size() <= 300
         && data.maxUploadMb is number && data.maxUploadMb >= 1 && data.maxUploadMb <= 100
         && data.allowedFormats is string && data.allowedFormats.size() >= 4 && data.allowedFormats.size() <= 40
@@ -270,19 +277,21 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // Categories
+    // Categories & Subcategories
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
       allow list: if true;
       allow create: if isAdmin()
         && isValidId(categoryId)
         && isValidCategory(incoming())
+        && (!('parentId' in incoming()) || incoming().parentId == null || exists(/databases/$(database)/documents/categories/$(incoming().parentId)))
         && incoming().createdAt == request.time;
       allow update: if isAdmin()
         && isValidId(categoryId)
         && isValidCategory(incoming())
+        && (!('parentId' in incoming()) || incoming().parentId == null || exists(/databases/$(database)/documents/categories/$(incoming().parentId)))
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'sortOrder']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'parentId', 'sortOrder']);
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
@@ -298,7 +307,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(presentationId)
         && isValidPresentation(incoming())
-        && incoming().ownerId == request.auth.uid
+        && (incoming().ownerId == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
@@ -310,10 +319,14 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
         && (
           isAdmin() ||
           (existing().ownerId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'categoryId', 'tags', 'visibility', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'categoryId', 'tags', 'visibility',
+              'externalUrl', 'embedUrl', 'thumbnailPath', 'updatedAt'
+            ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt'])
             && incoming().viewCount == existing().viewCount + 1) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'updatedAt'])

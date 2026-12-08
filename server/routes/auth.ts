@@ -412,6 +412,12 @@ router.post('/login', authLimiter, (req, res) => {
     return;
   }
 
+  // Sinkronkan hash sandi DB jika login berhasil lewat ADMIN_PASSWORD di environment
+  if (matchesEnvAdmin && !matchesDbHash) {
+    const syncedHash = bcrypt.hashSync(password, 12);
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(syncedHash, row.id);
+  }
+
   if (row.is_active !== 1) {
     res.status(403).json({ error: 'Akun Anda telah diblokir atau belum aktif.' });
     return;
@@ -441,6 +447,7 @@ router.post('/login', authLimiter, (req, res) => {
     email_verified: row.email_verified,
     avatar_url: row.avatar_url,
     bio: row.bio,
+    has_password: true,
   };
 
   const token = signAuthToken({ id: user.id, role: user.role });
@@ -499,9 +506,13 @@ router.post('/firebase-session', authLimiter, async (req, res) => {
       .slice(0, 80);
     const avatarUrl = fbAccount.photoUrl ? String(fbAccount.photoUrl).slice(0, 500) : null;
 
+    const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const isBootstrappedAdmin =
+      email === 'alqissyaputra@gmail.com' || (Boolean(envAdminEmail) && email === envAdminEmail);
+
     let userRow = db
       .prepare(
-        'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE email = ?'
+        "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE email = ?"
       )
       .get(email) as
       | {
@@ -513,6 +524,7 @@ router.post('/firebase-session', authLimiter, async (req, res) => {
           email_verified: number;
           avatar_url: string | null;
           bio: string | null;
+          has_password_int: number;
         }
       | undefined;
 
@@ -520,13 +532,13 @@ router.post('/firebase-session', authLimiter, async (req, res) => {
       const insert = db
         .prepare(
           `INSERT INTO users (name, email, password_hash, role, is_active, email_verified, email_verified_at, avatar_url)
-           VALUES (?, ?, '!GOOGLE_OAUTH_USER', 'user', 1, 1, datetime('now'), ?)`
+           VALUES (?, ?, '!GOOGLE_OAUTH_USER', ?, 1, 1, datetime('now'), ?)`
         )
-        .run(displayName, email, avatarUrl);
+        .run(displayName, email, isBootstrappedAdmin ? 'admin' : 'user', avatarUrl);
 
       userRow = db
         .prepare(
-          'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+          "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
         )
         .get(Number(insert.lastInsertRowid)) as typeof userRow;
     } else {
@@ -534,17 +546,23 @@ router.post('/firebase-session', authLimiter, async (req, res) => {
         res.status(403).json({ error: 'Akun Anda dinonaktifkan oleh administrator.' });
         return;
       }
-      if (userRow.email_verified !== 1 || (!userRow.avatar_url && avatarUrl)) {
+      const nextRole = isBootstrappedAdmin ? 'admin' : userRow.role;
+      if (
+        userRow.email_verified !== 1 ||
+        (!userRow.avatar_url && avatarUrl) ||
+        userRow.role !== nextRole
+      ) {
         db.prepare(
           `UPDATE users
-           SET email_verified = 1,
+           SET role = ?,
+               email_verified = 1,
                email_verified_at = COALESCE(email_verified_at, datetime('now')),
                avatar_url = COALESCE(avatar_url, ?)
            WHERE id = ?`
-        ).run(avatarUrl, userRow.id);
+        ).run(nextRole, avatarUrl, userRow.id);
         userRow = db
           .prepare(
-            'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+            "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
           )
           .get(userRow.id) as typeof userRow;
       }
@@ -555,9 +573,15 @@ router.post('/firebase-session', authLimiter, async (req, res) => {
       return;
     }
 
-    const token = signAuthToken({ id: userRow.id, role: userRow.role });
+    const { has_password_int, ...safeUserFields } = userRow;
+    const sanitizedUser = {
+      ...safeUserFields,
+      has_password: Boolean(has_password_int),
+    };
+
+    const token = signAuthToken({ id: sanitizedUser.id, role: sanitizedUser.role });
     setAuthCookie(res, token);
-    res.json({ user: userRow, token });
+    res.json({ user: sanitizedUser, token });
   } catch (err) {
     console.error('Firebase session exchange failed:', err);
     res.status(502).json({ error: 'Gagal menghubungi layanan verifikasi Google.' });
@@ -570,7 +594,7 @@ router.post('/logout', (_req, res) => {
   res.json({ message: 'Berhasil keluar dari akun.' });
 });
 
-// Permintaan token reset password
+// Permintaan token reset password (berlaku untuk akun lokal maupun akun Google terverifikasi)
 router.post('/forgot-password', authLimiter, (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!isValidEmail(email)) {
@@ -579,10 +603,12 @@ router.post('/forgot-password', authLimiter, (req, res) => {
   }
 
   const user = db
-    .prepare('SELECT id, password_hash, is_active FROM users WHERE email = ?')
-    .get(email) as { id: number; password_hash: string; is_active: number } | undefined;
+    .prepare('SELECT id, password_hash, is_active, email_verified FROM users WHERE email = ?')
+    .get(email) as
+    | { id: number; password_hash: string; is_active: number; email_verified: number }
+    | undefined;
 
-  if (!user || user.is_active !== 1 || !user.password_hash.startsWith('$2')) {
+  if (!user || user.is_active !== 1 || user.password_hash === '!LOCKED_CURATOR_PROFILE') {
     res.json({
       message:
         'Jika email terdaftar dan aktif, instruksi reset kata sandi telah diproses.',
@@ -669,9 +695,17 @@ router.put('/profile', requireAuth, requireActiveMenu('profil'), (req: Authentic
       return;
     }
     const currentRow = db
-      .prepare('SELECT password_hash FROM users WHERE id = ?')
-      .get(userId) as { password_hash: string };
-    if (!bcrypt.compareSync(currentPassword, currentRow.password_hash)) {
+      .prepare('SELECT email, password_hash FROM users WHERE id = ?')
+      .get(userId) as { email: string; password_hash: string };
+    const hasLocalPassword = currentRow.password_hash.startsWith('$2');
+    const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const envAdminPassword = process.env.ADMIN_PASSWORD?.trim();
+    const matchesEnvAdmin =
+      Boolean(envAdminEmail && envAdminPassword && envAdminPassword !== 'MY_ADMIN_PASSWORD') &&
+      currentRow.email.toLowerCase() === envAdminEmail &&
+      currentPassword === envAdminPassword;
+
+    if (hasLocalPassword && !matchesEnvAdmin && !bcrypt.compareSync(currentPassword, currentRow.password_hash)) {
       res.status(400).json({ error: 'Kata sandi saat ini tidak cocok.' });
       return;
     }
@@ -686,12 +720,16 @@ router.put('/profile', requireAuth, requireActiveMenu('profil'), (req: Authentic
     db.prepare('UPDATE users SET name = ?, bio = ? WHERE id = ?').run(name, bio || null, userId);
   }
 
-  const updated = db
+  const updatedRow = db
     .prepare(
-      'SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?'
+      "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
     )
-    .get(userId);
-  res.json({ user: updated, message: 'Profil berhasil diperbarui.' });
+    .get(userId) as Record<string, unknown>;
+  const { has_password_int, ...rest } = updatedRow;
+  res.json({
+    user: { ...rest, has_password: Boolean(has_password_int) },
+    message: newPassword ? 'Profil dan kata sandi berhasil diperbarui.' : 'Profil berhasil diperbarui.',
+  });
 });
 
 export default router;

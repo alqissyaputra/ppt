@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { apiFetch, ApiError } from '../lib/api';
+import { syncPresentationToFirestore } from '../lib/firestoreSync';
 import { useApp } from '../context/AppContext';
 import type { Category, Presentation } from '../types';
 
@@ -30,19 +31,28 @@ export function EditPresentationModal({
     e.preventDefault();
     setSaving(true);
     try {
-      await apiFetch(`/api/presentations/${presentation.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          title,
-          description,
-          category_id: categoryId,
-          visibility,
-          tags,
-          ...(presentation.source_type === 'google_slides'
-            ? { google_slides_url: googleSlidesUrl }
-            : {}),
-        }),
-      });
+      const res = await apiFetch<{ presentation?: Presentation; message: string }>(
+        `/api/presentations/${presentation.id}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            title,
+            description,
+            category_id: categoryId,
+            visibility,
+            tags,
+            ...(presentation.source_type === 'google_slides'
+              ? { google_slides_url: googleSlidesUrl }
+              : {}),
+          }),
+        }
+      );
+      if (res.presentation) {
+        const catHint = categories.find((c) => c.id === res.presentation!.category_id);
+        await syncPresentationToFirestore(res.presentation, catHint).catch((err) => {
+          console.error('Sinkronisasi perubahan PPT ke Cloud gagal:', err);
+        });
+      }
       notify('Perubahan presentasi berhasil disimpan.', 'success');
       onSaved();
       onClose();

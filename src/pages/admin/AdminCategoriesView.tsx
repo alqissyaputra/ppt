@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CornerDownRight, Edit3, FolderPlus, Plus, Trash2 } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
+import {
+  deleteCategoryFromFirestore,
+  syncCategoryToFirestore,
+} from '../../lib/firestoreSync';
 import { useApp } from '../../context/AppContext';
 import type { Category } from '../../types';
 
@@ -68,16 +72,29 @@ export function AdminCategoriesView() {
     };
     try {
       if (editingId) {
-        await apiFetch(`/api/admin/categories/${editingId}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
+        const res = await apiFetch<{ category?: Category; message: string }>(
+          `/api/admin/categories/${editingId}`,
+          {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          }
+        );
+        if (res.category) {
+          await syncCategoryToFirestore(res.category).catch((err) => {
+            console.error('Sinkronisasi kategori ke Cloud gagal:', err);
+          });
+        }
         notify('Kategori berhasil diperbarui.', 'success');
       } else {
-        const res = await apiFetch<{ message: string }>('/api/admin/categories', {
+        const res = await apiFetch<{ category?: Category; message: string }>('/api/admin/categories', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        if (res.category) {
+          await syncCategoryToFirestore(res.category).catch((err) => {
+            console.error('Sinkronisasi kategori ke Cloud gagal:', err);
+          });
+        }
         notify(res.message, 'success');
       }
       resetForm();
@@ -114,7 +131,11 @@ export function AdminCategoriesView() {
         method: 'PUT',
         body: JSON.stringify({ orderedIds: updatedOrderIds }),
       });
-      await loadCats();
+      const fresh = await apiFetch<{ categories: Category[] }>('/api/admin/categories');
+      setCategories(fresh.categories);
+      for (const c of fresh.categories) {
+        await syncCategoryToFirestore(c).catch(() => {});
+      }
       await refreshBootstrap();
     } catch {
       void loadCats();
@@ -124,6 +145,9 @@ export function AdminCategoriesView() {
   const handleDelete = async (id: number) => {
     try {
       await apiFetch(`/api/admin/categories/${id}`, { method: 'DELETE' });
+      await deleteCategoryFromFirestore(id).catch((err) => {
+        console.error('Hapus kategori di Cloud gagal:', err);
+      });
       notify('Kategori dihapus.', 'success');
       await loadCats();
       await refreshBootstrap();

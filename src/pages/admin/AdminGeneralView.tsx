@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Save } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
+import { syncSiteSettingsToFirestore } from '../../lib/firestoreSync';
 import { useApp } from '../../context/AppContext';
+import type { SiteSettings } from '../../types';
 
 export function AdminGeneralView() {
   const { settings, refreshBootstrap, notify } = useApp();
@@ -30,17 +32,25 @@ export function AdminGeneralView() {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await apiFetch<{ message: string }>('/api/admin/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
-          site_name: siteName,
-          site_logo: siteLogo || null,
-          site_description: siteDescription,
-          max_upload_mb: Number(maxUploadMb),
-          allowed_formats: allowedFormats,
-          require_moderation: requireModeration,
-        }),
-      });
+      const res = await apiFetch<{ settings?: SiteSettings; message: string }>(
+        '/api/admin/settings',
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            site_name: siteName,
+            site_logo: siteLogo || null,
+            site_description: siteDescription,
+            max_upload_mb: Number(maxUploadMb),
+            allowed_formats: allowedFormats,
+            require_moderation: requireModeration,
+          }),
+        }
+      );
+      if (res.settings) {
+        await syncSiteSettingsToFirestore(res.settings).catch((err) => {
+          console.error('Sinkronisasi pengaturan umum ke Cloud gagal:', err);
+        });
+      }
       await refreshBootstrap();
       notify(res.message, 'success');
     } catch (err) {

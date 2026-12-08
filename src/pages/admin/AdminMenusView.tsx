@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
+import { deleteMenuFromFirestore, syncMenuToFirestore } from '../../lib/firestoreSync';
 import { AVAILABLE_MENU_ICONS, DynamicIcon } from '../../lib/icons';
 import { useApp } from '../../context/AppContext';
 import type { DynamicMenu } from '../../types';
@@ -40,6 +41,9 @@ export function AdminMenusView() {
         method: 'PUT',
         body: JSON.stringify({ orderedIds: nextMenus.map((m) => m.id) }),
       });
+      for (let i = 0; i < nextMenus.length; i++) {
+        await syncMenuToFirestore({ ...nextMenus[i], sort_order: i + 1 }).catch(() => {});
+      }
       await refreshBootstrap();
       notify('Urutan menu disimpan dan langsung diterapkan.', 'success');
     } catch (err) {
@@ -71,7 +75,7 @@ export function AdminMenusView() {
 
   const handleSaveMenu = async (menu: DynamicMenu) => {
     try {
-      await apiFetch(`/api/admin/menus/${menu.id}`, {
+      const res = await apiFetch<{ menu?: DynamicMenu; message: string }>(`/api/admin/menus/${menu.id}`, {
         method: 'PUT',
         body: JSON.stringify({
           label: menu.label,
@@ -82,6 +86,9 @@ export function AdminMenusView() {
           is_external: menu.is_external === 1,
         }),
       });
+      if (res.menu) {
+        await syncMenuToFirestore(res.menu).catch(() => {});
+      }
       await refreshBootstrap();
       notify(`Menu "${menu.label}" diperbarui secara langsung.`, 'success');
     } catch (err) {
@@ -95,10 +102,13 @@ export function AdminMenusView() {
       prev.map((m) => (m.id === menu.id ? { ...m, is_active: nextActive } : m))
     );
     try {
-      await apiFetch(`/api/admin/menus/${menu.id}`, {
+      const res = await apiFetch<{ menu?: DynamicMenu }>(`/api/admin/menus/${menu.id}`, {
         method: 'PUT',
         body: JSON.stringify({ is_active: nextActive === 1 }),
       });
+      if (res.menu) {
+        await syncMenuToFirestore(res.menu).catch(() => {});
+      }
       await refreshBootstrap();
       notify(
         nextActive === 1
@@ -115,7 +125,7 @@ export function AdminMenusView() {
   const handleAddMenu = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch('/api/admin/menus', {
+      const res = await apiFetch<{ menu?: DynamicMenu }>('/api/admin/menus', {
         method: 'POST',
         body: JSON.stringify({
           label: newLabel,
@@ -126,6 +136,9 @@ export function AdminMenusView() {
           is_active: true,
         }),
       });
+      if (res.menu) {
+        await syncMenuToFirestore(res.menu).catch(() => {});
+      }
       setNewLabel('');
       setNewHref('');
       setNewExternal(false);
@@ -140,6 +153,7 @@ export function AdminMenusView() {
   const handleDeleteMenu = async (id: number) => {
     try {
       await apiFetch(`/api/admin/menus/${id}`, { method: 'DELETE' });
+      await deleteMenuFromFirestore(id).catch(() => {});
       await loadMenus();
       await refreshBootstrap();
       notify('Menu kustom berhasil dihapus.', 'success');

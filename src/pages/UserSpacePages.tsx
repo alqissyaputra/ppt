@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ApiError, apiFetch } from '../lib/api';
+import {
+  deletePresentationFromFirestore,
+  fetchPublicCategoriesFromFirestore,
+  isBackendUnavailableError,
+} from '../lib/firestoreSync';
 import { formatBytes, formatDateId } from '../lib/theme';
 import { PresentationCard } from '../components/PresentationCard';
 import { EditPresentationModal } from '../components/EditPresentationModal';
@@ -92,6 +97,9 @@ export function MyPresentationsPage() {
   const handleDelete = async (id: number) => {
     try {
       await apiFetch(`/api/presentations/${id}`, { method: 'DELETE' });
+      await deletePresentationFromFirestore(id).catch((err) => {
+        console.error('Hapus PPT di Cloud gagal:', err);
+      });
       notify('Presentasi berhasil dihapus.', 'success');
       void loadMine();
     } catch (err) {
@@ -351,6 +359,13 @@ export function CategoriesPage() {
         const res = await apiFetch<{ categories: Category[] }>('/api/public/categories/page');
         setCategories(res.categories);
       } catch (err) {
+        if (isBackendUnavailableError(err)) {
+          const fbCats = await fetchPublicCategoriesFromFirestore();
+          if (fbCats.length > 0) {
+            setCategories(fbCats);
+            return;
+          }
+        }
         setErrorMsg(err instanceof ApiError ? err.message : 'Gagal memuat daftar kategori.');
       } finally {
         setLoading(false);
@@ -587,21 +602,32 @@ export function ProfilePage() {
         </div>
 
         <div className="pt-4 border-t border-[var(--color-border)] space-y-4">
-          <h2 className="font-display text-base font-semibold text-[var(--color-text)]">
-            Ubah Kata Sandi (Opsional)
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
-                Kata Sandi Saat Ini
-              </label>
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2 text-sm text-[var(--color-text)]"
-              />
-            </div>
+          <div>
+            <h2 className="font-display text-base font-semibold text-[var(--color-text)]">
+              {user.has_password === false
+                ? 'Atur Kata Sandi Lokal (Opsional)'
+                : 'Ubah Kata Sandi (Opsional)'}
+            </h2>
+            {user.has_password === false ? (
+              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                Akun Anda terhubung lewat Google. Tambahkan kata sandi lokal agar Anda juga bisa masuk menggunakan email dan kata sandi.
+              </p>
+            ) : null}
+          </div>
+          <div className={`grid grid-cols-1 ${user.has_password === false ? '' : 'sm:grid-cols-2'} gap-4`}>
+            {user.has_password !== false ? (
+              <div>
+                <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
+                  Kata Sandi Saat Ini
+                </label>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2 text-sm text-[var(--color-text)]"
+                />
+              </div>
+            ) : null}
             <div>
               <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1">
                 Kata Sandi Baru (Min. 8 karakter)

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Ban, CheckCircle2, Search, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Ban, CheckCircle2, KeyRound, Loader2, Search, Trash2, X } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
 import { formatDateId } from '../../lib/theme';
 import { useApp } from '../../context/AppContext';
@@ -20,6 +20,9 @@ export function AdminUsersView() {
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(true);
+  const [passwordTarget, setPasswordTarget] = useState<AdminUserRow | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -39,17 +42,36 @@ export function AdminUsersView() {
 
   const updateUser = async (
     id: number,
-    payload: { role?: 'admin' | 'user'; is_active?: boolean; email_verified?: boolean }
+    payload: {
+      role?: 'admin' | 'user';
+      is_active?: boolean;
+      email_verified?: boolean;
+      new_password?: string;
+    }
   ) => {
     try {
-      await apiFetch(`/api/admin/users/${id}`, {
+      const res = await apiFetch<{ message?: string }>(`/api/admin/users/${id}`, {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      notify('Data pengguna berhasil diperbarui.', 'success');
+      notify(res.message || 'Data pengguna berhasil diperbarui.', 'success');
       void loadUsers();
+      return true;
     } catch (err) {
       notify(err instanceof ApiError ? err.message : 'Gagal memperbarui pengguna.', 'error');
+      return false;
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTarget) return;
+    setSavingPassword(true);
+    const ok = await updateUser(passwordTarget.id, { new_password: newPassword });
+    setSavingPassword(false);
+    if (ok) {
+      setPasswordTarget(null);
+      setNewPassword('');
     }
   };
 
@@ -70,7 +92,7 @@ export function AdminUsersView() {
           Kelola Pengguna
         </h2>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-          Cari akun pengguna, ubah peran, aktifkan atau blokir akses, serta hapus akun.
+          Cari akun pengguna, ubah peran, sinkronkan kata sandi, aktifkan atau blokir akses, serta hapus akun.
         </p>
       </div>
 
@@ -172,6 +194,17 @@ export function AdminUsersView() {
                         ) : null}
                         <button
                           type="button"
+                          onClick={() => {
+                            setPasswordTarget(u);
+                            setNewPassword('');
+                          }}
+                          className="rounded-lg border border-[var(--color-border)] p-1.5 text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]"
+                          title="Atur / sinkronkan kata sandi"
+                        >
+                          <KeyRound className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           disabled={isSelf}
                           onClick={() => void updateUser(u.id, { is_active: u.is_active !== 1 })}
                           className="rounded-lg border border-[var(--color-border)] p-1.5 text-[var(--color-text)] disabled:opacity-30"
@@ -201,6 +234,67 @@ export function AdminUsersView() {
           </tbody>
         </table>
       </div>
+
+      {passwordTarget ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-[var(--color-text)]">
+                Atur Ulang Kata Sandi
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPasswordTarget(null)}
+                className="rounded-lg p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-surface-muted)]"
+                aria-label="Tutup dialog"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Masukkan kata sandi baru untuk akun{' '}
+              <strong className="text-[var(--color-text)]">{passwordTarget.email}</strong>.
+            </p>
+            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-[var(--color-text)] mb-1">
+                  Kata Sandi Baru (Min. 8 karakter)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimal 8 karakter"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2.5 text-sm text-[var(--color-text)]"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordTarget(null)}
+                  className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-sm text-[var(--color-text)]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                >
+                  {savingPassword ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  <span>Simpan Sandi Baru</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

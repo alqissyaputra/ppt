@@ -20,9 +20,13 @@ import {
   parseGoogleSlidesUrl,
   type DriveSlideFile,
 } from '../lib/googleSlides';
+import {
+  fetchPublicCategoriesFromFirestore,
+  syncPresentationToFirestore,
+} from '../lib/firestoreSync';
 import { formatBytes, formatDateId } from '../lib/theme';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
-import type { Category, SlideItem } from '../types';
+import type { Category, Presentation, SlideItem } from '../types';
 
 type SubmissionMode = 'upload' | 'google_slides';
 
@@ -67,7 +71,11 @@ export function UploadPage() {
           setCategoryId(res.categories[0].id);
         }
       } catch {
-        // Abaikan
+        const fbCats = await fetchPublicCategoriesFromFirestore();
+        if (fbCats.length > 0) {
+          setCategories(fbCats);
+          setCategoryId(fbCats[0].id);
+        }
       }
     })();
   }, []);
@@ -233,6 +241,7 @@ export function UploadPage() {
         const res = await apiFetch<{
           slug: string;
           moderation_status: string;
+          presentation?: Presentation;
           message: string;
         }>('/api/presentations', {
           method: 'POST',
@@ -248,6 +257,13 @@ export function UploadPage() {
               : {}),
           }),
         });
+
+        if (res.presentation) {
+          const catHint = categories.find((c) => c.id === res.presentation!.category_id);
+          await syncPresentationToFirestore(res.presentation, catHint).catch((err) => {
+            console.error('Sinkronisasi PPT ke Cloud gagal:', err);
+          });
+        }
 
         notify(res.message, 'success');
         if (res.moderation_status === 'approved') {
@@ -283,8 +299,16 @@ export function UploadPage() {
       const res = await uploadWithProgress<{
         slug: string;
         moderation_status: string;
+        presentation?: Presentation;
         message: string;
       }>('/api/presentations', formData, setProgress);
+
+      if (res.presentation) {
+        const catHint = categories.find((c) => c.id === res.presentation!.category_id);
+        await syncPresentationToFirestore(res.presentation, catHint).catch((err) => {
+          console.error('Sinkronisasi PPT ke Cloud gagal:', err);
+        });
+      }
 
       notify(res.message, 'success');
       if (res.moderation_status === 'approved') {

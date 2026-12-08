@@ -3,10 +3,12 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CloudUpload,
   Edit3,
   ExternalLink,
   Eye,
   FileText,
+  Loader2,
   RotateCcw,
   Search,
   Star,
@@ -14,6 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
+import {
+  deletePresentationFromFirestore,
+  syncAllDataToFirestoreForAdmin,
+  syncPresentationToFirestore,
+} from '../../lib/firestoreSync';
 import { parseGoogleSlidesUrl } from '../../lib/googleSlides';
 import { formatBytes, formatDateId } from '../../lib/theme';
 import { useApp } from '../../context/AppContext';
@@ -41,6 +48,7 @@ export function AdminPresentationsView() {
   const [previewing, setPreviewing] = useState<Presentation | null>(null);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [syncingCloud, setSyncingCloud] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -142,10 +150,19 @@ export function AdminPresentationsView() {
 
   const updatePres = async (id: number, payload: Record<string, unknown>) => {
     try {
-      await apiFetch(`/api/admin/presentations/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
+      const res = await apiFetch<{ presentation?: Presentation | null; message: string }>(
+        `/api/admin/presentations/${id}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }
+      );
+      if (res.presentation) {
+        const catHint = categories.find((c) => c.id === res.presentation!.category_id);
+        await syncPresentationToFirestore(res.presentation, catHint).catch((err) => {
+          console.error('Sinkronisasi PPT ke Cloud gagal:', err);
+        });
+      }
       notify('Status presentasi diperbarui.', 'success');
       if (previewing && previewing.id === id) {
         setPreviewing((prev) =>
@@ -174,6 +191,9 @@ export function AdminPresentationsView() {
   const deletePres = async (id: number) => {
     try {
       await apiFetch(`/api/admin/presentations/${id}`, { method: 'DELETE' });
+      await deletePresentationFromFirestore(id).catch((err) => {
+        console.error('Hapus PPT di Cloud gagal:', err);
+      });
       notify('Presentasi dihapus permanen.', 'success');
       if (previewing?.id === id) {
         setPreviewing(null);
@@ -182,6 +202,24 @@ export function AdminPresentationsView() {
       await refreshBootstrap();
     } catch (err) {
       notify(err instanceof ApiError ? err.message : 'Gagal menghapus presentasi.', 'error');
+    }
+  };
+
+  const handleSyncAllCloud = async () => {
+    setSyncingCloud(true);
+    try {
+      const result = await syncAllDataToFirestoreForAdmin();
+      notify(
+        `Sinkronisasi selesai: ${result.categoriesCount} kategori, ${result.presentationsCount} PPT, dan ${result.menusCount} menu diperbarui di Cloud.`,
+        'success'
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'Gagal menyinkronkan seluruh data ke Cloud.',
+        'error'
+      );
+    } finally {
+      setSyncingCloud(false);
     }
   };
 
@@ -220,9 +258,24 @@ export function AdminPresentationsView() {
             Pratinjau slide langsung, filter lengkap berdasarkan kategori atau waktu upload, moderasi, dan kelola berkas.
           </p>
         </div>
-        <p className="text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
-          Menampilkan {items.length} presentasi
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
+            Menampilkan {items.length} presentasi
+          </p>
+          <button
+            type="button"
+            disabled={syncingCloud}
+            onClick={() => void handleSyncAllCloud()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] disabled:opacity-50 whitespace-nowrap"
+          >
+            {syncingCloud ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-primary)]" />
+            ) : (
+              <CloudUpload className="w-3.5 h-3.5 text-[var(--color-primary)]" />
+            )}
+            <span>{syncingCloud ? 'Menyinkronkan...' : 'Sinkronkan Cloud'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Bar Filter Lengkap */}

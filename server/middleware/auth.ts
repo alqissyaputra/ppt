@@ -18,6 +18,7 @@ export interface AuthUser {
   email_verified: number;
   avatar_url: string | null;
   bio: string | null;
+  has_password?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -101,11 +102,14 @@ export function attachOptionalUser(req: AuthenticatedRequest, _res: Response, ne
   }
   try {
     const payload = jwt.verify(token, RUNTIME_JWT_SECRET) as unknown as { sub: number; role: string };
-    const user = db
-      .prepare('SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?')
-      .get(payload.sub) as AuthUser | undefined;
-    if (user && user.is_active === 1 && user.email_verified === 1) {
-      req.user = user;
+    const row = db
+      .prepare(
+        "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
+      )
+      .get(payload.sub) as (AuthUser & { has_password_int: number }) | undefined;
+    if (row && row.is_active === 1 && row.email_verified === 1) {
+      const { has_password_int, ...rest } = row;
+      req.user = { ...rest, has_password: Boolean(has_password_int) };
       req.authSource = source || undefined;
     }
   } catch {
@@ -128,22 +132,25 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
 
   try {
     const payload = jwt.verify(token, RUNTIME_JWT_SECRET) as unknown as { sub: number; role: string };
-    const user = db
-      .prepare('SELECT id, name, email, role, is_active, email_verified, avatar_url, bio FROM users WHERE id = ?')
-      .get(payload.sub) as AuthUser | undefined;
-    if (!user) {
+    const row = db
+      .prepare(
+        "SELECT id, name, email, role, is_active, email_verified, avatar_url, bio, (password_hash LIKE '$2%') as has_password_int FROM users WHERE id = ?"
+      )
+      .get(payload.sub) as (AuthUser & { has_password_int: number }) | undefined;
+    if (!row) {
       res.status(401).json({ error: 'Sesi pengguna tidak ditemukan.' });
       return;
     }
-    if (user.is_active !== 1) {
+    if (row.is_active !== 1) {
       res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh administrator.' });
       return;
     }
-    if (user.email_verified !== 1) {
+    if (row.email_verified !== 1) {
       res.status(403).json({ error: 'Email akun Anda belum terverifikasi.' });
       return;
     }
-    req.user = user;
+    const { has_password_int, ...rest } = row;
+    req.user = { ...rest, has_password: Boolean(has_password_int) };
     req.authSource = source || undefined;
     next();
   } catch {

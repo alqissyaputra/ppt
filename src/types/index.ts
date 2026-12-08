@@ -7,6 +7,7 @@ export interface User {
   email_verified?: number;
   avatar_url: string | null;
   bio: string | null;
+  has_password?: boolean;
 }
 
 export interface Category {

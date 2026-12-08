@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, UploadCloud } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiFetch } from '../lib/api';
+import {
+  fetchPublicCategoriesFromFirestore,
+  fetchPublicPresentationsFromFirestore,
+  isBackendUnavailableError,
+} from '../lib/firestoreSync';
 import { PresentationCard } from '../components/PresentationCard';
 import type { Category, Presentation } from '../types';
 
@@ -23,8 +28,17 @@ export function HomePage() {
         if (!active) return;
         setFeatured(presRes.items);
         setCategories(catRes.categories);
-      } catch {
-        // Jika menu galeri dinonaktifkan admin, abaikan daftar di beranda secara rapi
+      } catch (err) {
+        if (isBackendUnavailableError(err) && active) {
+          const [fbPres, fbCats] = await Promise.all([
+            fetchPublicPresentationsFromFirestore({ sort: 'newest', limitCount: 6 }),
+            fetchPublicCategoriesFromFirestore(),
+          ]);
+          if (active) {
+            setFeatured(fbPres);
+            setCategories(fbCats);
+          }
+        }
       } finally {
         if (active) setLoading(false);
       }

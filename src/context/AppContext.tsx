@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { signOut as firebaseSignOut, type User as FirebaseUser } from 'firebase/auth';
 import {
   auth,
@@ -8,6 +8,10 @@ import {
   syncFirebaseUserProfile,
 } from '../firebase';
 import { apiFetch, setMemoryToken } from '../lib/api';
+import {
+  fetchPublicBootstrapFromFirestore,
+  isBackendUnavailableError,
+} from '../lib/firestoreSync';
 import { applyThemeToDocument } from '../lib/theme';
 import type { DynamicMenu, PublicStats, SiteSettings, ToastItem, User } from '../types';
 
@@ -85,6 +89,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | 'forgot'>('login');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const syncedFbUidRef = useRef<string | null>(null);
 
   const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -114,6 +119,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       document.title = `${data.settings.site_name} — Platform Berbagi & Eksplorasi Presentasi`;
     } catch (err) {
       console.error('Bootstrap error:', err);
+      if (isBackendUnavailableError(err)) {
+        const fbBootstrap = await fetchPublicBootstrapFromFirestore();
+        if (fbBootstrap) {
+          if (fbBootstrap.settings) {
+            setSettings(fbBootstrap.settings);
+            applyThemeToDocument(fbBootstrap.settings);
+            document.title = `${fbBootstrap.settings.site_name} — Platform Berbagi & Eksplorasi Presentasi`;
+          }
+          if (fbBootstrap.menus.length > 0) {
+            setMenus(fbBootstrap.menus);
+          }
+          setStats(fbBootstrap.stats);
+        }
+      }
       setMenus((prev) =>
         prev.length > 0
           ? prev
@@ -229,10 +248,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         void syncFirebaseUserProfile(fbUser).catch((err) => {
           console.error('Sinkronisasi profil Firebase gagal:', err);
         });
+      } else {
+        syncedFbUidRef.current = null;
       }
     });
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (authLoading || !firebaseAuthReady || !firebaseUser || !firebaseUser.emailVerified) {
+      return;
+    }
+    const fbEmail = (firebaseUser.email || '').trim().toLowerCase();
+    const sameUser = Boolean(user && fbEmail && user.email.toLowerCase() === fbEmail);
+    if (sameUser || syncedFbUidRef.current === firebaseUser.uid) {
+      return;
+    }
+    syncedFbUidRef.current = firebaseUser.uid;
+    void (async () => {
+      try {
+        const idToken = await firebaseUser.getIdToken();
+        const sessionRes = await apiFetch<{ user: User; token: string }>('/api/auth/firebase-session', {
+          method: 'POST',
+          body: JSON.stringify({ idToken }),
+        });
+        setUser(sessionRes.user);
+        setMemoryToken(sessionRes.token);
+        if (sessionRes.user.role === 'admin') {
+          setAdminClaimed(true);
+        }
+        await refreshBootstrap();
+      } catch {
+        // Biarkan sesi Firebase tetap berjalan jika backend API tidak aktif (hosting statis)
+      }
+    })();
+  }, [authLoading, firebaseAuthReady, firebaseUser, user, refreshBootstrap]);
 
   useEffect(() => {
     const handlePop = () => {
