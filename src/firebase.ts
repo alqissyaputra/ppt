@@ -86,6 +86,8 @@ export async function signInWithGoogleWorkspace(): Promise<{
       user: result.user,
       accessToken: cachedGoogleAccessToken,
     };
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
   } finally {
     isSigningIn = false;
   }
@@ -99,10 +101,36 @@ export function firebaseEmailFromIdentifier(identifier: string): string {
   return sanitized ? `${sanitized}@akun.lokal` : '';
 }
 
+export function isFirebaseProviderUnavailableError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  return (
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/admin-restricted-operation' ||
+    code === 'auth/unauthorized-domain'
+  );
+}
+
+class FirebaseFriendlyError extends Error {
+  code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export function mapFirebaseAuthError(err: unknown): string {
   const code =
     err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
   switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Domain "${host || 'ini'}" belum diizinkan untuk login Google di Firebase Console (Authentication → Settings → Authorized domains). Anda tetap bisa masuk tanpa Google menggunakan Username atau Email & Kata Sandi.`;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Jendela login Google ditutup sebelum proses masuk selesai.';
+    case 'auth/popup-blocked':
+      return 'Pop-up login Google diblokir peramban. Izinkan pop-up atau masuk dengan Username/Email & Kata Sandi.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -115,7 +143,7 @@ export function mapFirebaseAuthError(err: unknown): string {
       return 'Format username atau email tidak valid.';
     case 'auth/operation-not-allowed':
     case 'auth/admin-restricted-operation':
-      return 'Login sandi pada host statis belum diaktifkan di Firebase. Silakan klik "Sign in with Google" di bawah untuk masuk.';
+      return 'Metode Email/Sandi belum diaktifkan di Firebase Console.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan. Silakan tunggu beberapa saat lalu coba lagi.';
     case 'auth/network-request-failed':
@@ -123,6 +151,12 @@ export function mapFirebaseAuthError(err: unknown): string {
     default:
       return err instanceof Error ? err.message : 'Autentikasi gagal.';
   }
+}
+
+function wrapFirebaseError(err: unknown): FirebaseFriendlyError {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  return new FirebaseFriendlyError(mapFirebaseAuthError(err), code);
 }
 
 export async function loginWithFirebaseEmailPassword(
@@ -140,7 +174,7 @@ export async function loginWithFirebaseEmailPassword(
     }
     return cred.user;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw wrapFirebaseError(err);
   }
 }
 
@@ -168,7 +202,7 @@ export async function registerWithFirebaseEmailPassword(
     await updateProfile(cred.user, { displayName: cleanName });
     return cred.user;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw wrapFirebaseError(err);
   }
 }
 
@@ -183,7 +217,7 @@ export async function resetPasswordWithFirebaseEmail(identifier: string): Promis
     await sendPasswordResetEmail(auth, clean);
     return `Tautan pemulihan kata sandi telah dikirim ke ${clean}.`;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw wrapFirebaseError(err);
   }
 }
 

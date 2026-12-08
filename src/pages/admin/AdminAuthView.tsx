@@ -2,9 +2,19 @@ import React, { useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { ArrowLeft, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { auth, loginWithFirebaseEmailPassword } from '../../firebase';
+import {
+  auth,
+  isFirebaseProviderUnavailableError,
+  loginWithFirebaseEmailPassword,
+} from '../../firebase';
 import { apiFetch } from '../../lib/api';
 import { buildUserFromFirebaseUser, isBackendUnavailableError } from '../../lib/firestoreSync';
+import {
+  hasLocalStaticAccount,
+  hasLocalStaticAdmin,
+  loginLocalStaticAccount,
+  registerLocalStaticAccount,
+} from '../../lib/localAuth';
 import { GoogleSignInButton } from '../../components/GoogleSignInButton';
 import type { User } from '../../types';
 
@@ -52,6 +62,25 @@ export function AdminAuthView() {
     } catch (err) {
       if (isBackendUnavailableError(err)) {
         try {
+          if (await hasLocalStaticAccount(email)) {
+            const localAdmin = await loginLocalStaticAccount(email, password, true);
+            setSession(localAdmin, null);
+            notify(`Selamat datang di Dashboard Admin, ${localAdmin.name}.`, 'success');
+            return;
+          }
+          if (!(await hasLocalStaticAdmin()) && !adminClaimed) {
+            const isEmail = email.includes('@');
+            const localAdmin = await registerLocalStaticAccount({
+              name,
+              username: isEmail ? '' : email,
+              email: isEmail ? email : '',
+              password,
+              role: 'admin',
+            });
+            setSession(localAdmin, null);
+            notify('Akun administrator lokal berhasil diaktivasi tanpa Google.', 'success');
+            return;
+          }
           const fbUser = await loginWithFirebaseEmailPassword(email, password);
           const fallbackUser = await buildUserFromFirebaseUser(fbUser);
           if (fallbackUser.role !== 'admin') {
@@ -62,6 +91,19 @@ export function AdminAuthView() {
           setSession(fallbackUser, null);
           notify(`Selamat datang di Dashboard Admin, ${fallbackUser.name}.`, 'success');
         } catch (fbErr) {
+          if (isFirebaseProviderUnavailableError(fbErr) && !(await hasLocalStaticAdmin())) {
+            const isEmail = email.includes('@');
+            const localAdmin = await registerLocalStaticAccount({
+              name,
+              username: isEmail ? '' : email,
+              email: isEmail ? email : '',
+              password,
+              role: 'admin',
+            });
+            setSession(localAdmin, null);
+            notify('Akun administrator lokal berhasil diaktivasi tanpa Google.', 'success');
+            return;
+          }
           setErrorMsg(fbErr instanceof Error ? fbErr.message : 'Autentikasi admin gagal.');
         }
       } else {

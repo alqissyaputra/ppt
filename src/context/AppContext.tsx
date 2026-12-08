@@ -13,6 +13,7 @@ import {
   fetchPublicBootstrapFromFirestore,
   isBackendUnavailableError,
 } from '../lib/firestoreSync';
+import { hasLocalStaticAdmin } from '../lib/localAuth';
 import { applyThemeToDocument } from '../lib/theme';
 import type { DynamicMenu, PublicStats, SiteSettings, ToastItem, User } from '../types';
 
@@ -200,12 +201,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMemoryToken(res.token);
       setAdminClaimed(res.adminClaimed);
     } catch (err) {
-      if (isBackendUnavailableError(err) && auth.currentUser) {
-        const fallbackUser = await buildUserFromFirebaseUser(auth.currentUser);
-        setUser(fallbackUser);
-        setMemoryToken(null);
-        if (fallbackUser.role === 'admin') {
-          setAdminClaimed(true);
+      if (isBackendUnavailableError(err)) {
+        if (auth.currentUser) {
+          const fallbackUser = await buildUserFromFirebaseUser(auth.currentUser);
+          setUser(fallbackUser);
+          setMemoryToken(null);
+          if (fallbackUser.role === 'admin') {
+            setAdminClaimed(true);
+          }
+        } else {
+          setUser(null);
+          setMemoryToken(null);
+          const localAdminExists = await hasLocalStaticAdmin().catch(() => false);
+          setAdminClaimed(localAdminExists);
         }
       } else {
         setUser(null);

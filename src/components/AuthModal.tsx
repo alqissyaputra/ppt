@@ -11,12 +11,19 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
+  isFirebaseProviderUnavailableError,
   loginWithFirebaseEmailPassword,
   registerWithFirebaseEmailPassword,
   resetPasswordWithFirebaseEmail,
 } from '../firebase';
 import { ApiError, apiFetch } from '../lib/api';
 import { buildUserFromFirebaseUser, isBackendUnavailableError } from '../lib/firestoreSync';
+import {
+  hasLocalStaticAccount,
+  loginLocalStaticAccount,
+  registerLocalStaticAccount,
+  resetLocalStaticPassword,
+} from '../lib/localAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { User } from '../types';
 
@@ -120,12 +127,28 @@ export function AuthModal() {
           closeAuthModal();
         } catch (err) {
           if (isBackendUnavailableError(err)) {
-            const fbUser = await loginWithFirebaseEmailPassword(identifier, password);
-            const fallbackUser = await buildUserFromFirebaseUser(fbUser);
-            setSession(fallbackUser, null);
-            notify(`Selamat datang kembali, ${fallbackUser.name}.`, 'success');
-            closeAuthModal();
-            return;
+            if (await hasLocalStaticAccount(identifier)) {
+              const localUser = await loginLocalStaticAccount(identifier, password);
+              setSession(localUser, null);
+              notify(`Selamat datang kembali, ${localUser.name}.`, 'success');
+              closeAuthModal();
+              return;
+            }
+            try {
+              const fbUser = await loginWithFirebaseEmailPassword(identifier, password);
+              const fallbackUser = await buildUserFromFirebaseUser(fbUser);
+              setSession(fallbackUser, null);
+              notify(`Selamat datang kembali, ${fallbackUser.name}.`, 'success');
+              closeAuthModal();
+              return;
+            } catch (fbErr) {
+              if (isFirebaseProviderUnavailableError(fbErr)) {
+                throw new Error(
+                  'Akun belum ditemukan secara lokal. Silakan daftar akun baru melalui tab Daftar tanpa perlu Google.'
+                );
+              }
+              throw fbErr;
+            }
           }
           throw err;
         }
@@ -161,12 +184,31 @@ export function AuthModal() {
           notify(res.message, 'info');
         } catch (err) {
           if (isBackendUnavailableError(err)) {
-            const fbUser = await registerWithFirebaseEmailPassword(name, username, email, password);
-            const fallbackUser = await buildUserFromFirebaseUser(fbUser);
-            setSession(fallbackUser, null);
-            notify(`Pendaftaran berhasil! Selamat datang, ${fallbackUser.name}.`, 'success');
-            closeAuthModal();
-            return;
+            try {
+              const fbUser = await registerWithFirebaseEmailPassword(name, username, email, password);
+              const fallbackUser = await buildUserFromFirebaseUser(fbUser);
+              setSession(fallbackUser, null);
+              notify(`Pendaftaran berhasil! Selamat datang, ${fallbackUser.name}.`, 'success');
+              closeAuthModal();
+              return;
+            } catch (fbErr) {
+              if (isFirebaseProviderUnavailableError(fbErr)) {
+                const localUser = await registerLocalStaticAccount({
+                  name,
+                  username,
+                  email,
+                  password,
+                });
+                setSession(localUser, null);
+                notify(
+                  `Akun lokal berhasil dibuat tanpa Google! Selamat datang, ${localUser.name}.`,
+                  'success'
+                );
+                closeAuthModal();
+                return;
+              }
+              throw fbErr;
+            }
           }
           throw err;
         }
@@ -204,14 +246,39 @@ export function AuthModal() {
             notify(res.message, 'info');
           } catch (err) {
             if (isBackendUnavailableError(err)) {
-              const msg = await resetPasswordWithFirebaseEmail(identifier);
-              setInfoMsg(msg);
-              notify(msg, 'success');
-              return;
+              if (await hasLocalStaticAccount(identifier)) {
+                setResetRequested(true);
+                setIssuedDemoToken('LOCAL-RESET');
+                setResetToken('LOCAL-RESET');
+                setInfoMsg('Akun lokal ditemukan. Masukkan kata sandi baru Anda.');
+                return;
+              }
+              try {
+                const msg = await resetPasswordWithFirebaseEmail(identifier);
+                setInfoMsg(msg);
+                notify(msg, 'success');
+                return;
+              } catch (fbErr) {
+                if (isFirebaseProviderUnavailableError(fbErr)) {
+                  throw new Error('Akun dengan username atau email tersebut belum ditemukan secara lokal.');
+                }
+                throw fbErr;
+              }
             }
             throw err;
           }
         } else {
+          if (resetToken === 'LOCAL-RESET' && (await hasLocalStaticAccount(identifier))) {
+            await resetLocalStaticPassword(identifier, newPassword);
+            notify('Kata sandi akun lokal berhasil diperbarui. Silakan masuk.', 'success');
+            setResetRequested(false);
+            setIssuedDemoToken(null);
+            setResetToken('');
+            setNewPassword('');
+            setInfoMsg('Kata sandi berhasil diperbarui. Silakan masuk.');
+            setTab('login');
+            return;
+          }
           const res = await apiFetch<{ message: string }>('/api/auth/reset-password', {
             method: 'POST',
             body: JSON.stringify({ identifier, email: identifier, token: resetToken, newPassword }),

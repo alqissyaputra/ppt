@@ -21,6 +21,7 @@ import {
   fetchPublicCategoriesFromFirestore,
   isBackendUnavailableError,
 } from '../lib/firestoreSync';
+import { updateLocalStaticProfile } from '../lib/localAuth';
 import { formatBytes, formatDateId } from '../lib/theme';
 import { PresentationCard } from '../components/PresentationCard';
 import { EditPresentationModal } from '../components/EditPresentationModal';
@@ -496,7 +497,7 @@ export function CategoriesPage() {
 }
 
 export function ProfilePage() {
-  const { user, openAuthModal, refreshSession, notify } = useApp();
+  const { user, openAuthModal, refreshSession, setSession, notify } = useApp();
   const [name, setName] = useState(user?.name || '');
   const [username, setUsername] = useState(user?.username || '');
   const [bio, setBio] = useState(user?.bio || '');
@@ -548,10 +549,32 @@ export function ProfilePage() {
       setNewPassword('');
       notify(res.message, 'success');
     } catch (err) {
-      if (isBackendUnavailableError(err) && auth.currentUser) {
-        await updateProfile(auth.currentUser, { displayName: name.trim() });
-        await refreshSession();
-        notify('Nama tampilan profil berhasil diperbarui.', 'success');
+      if (isBackendUnavailableError(err)) {
+        if (auth.currentUser) {
+          await updateProfile(auth.currentUser, { displayName: name.trim() });
+          await refreshSession();
+          notify('Nama tampilan profil berhasil diperbarui.', 'success');
+        } else {
+          try {
+            const updatedUser = await updateLocalStaticProfile({
+              userId: user.id,
+              name,
+              username,
+              bio,
+              currentPassword: currentPassword || undefined,
+              newPassword: newPassword || undefined,
+            });
+            setSession(updatedUser, null);
+            setCurrentPassword('');
+            setNewPassword('');
+            notify('Profil akun lokal berhasil diperbarui.', 'success');
+          } catch (localErr) {
+            notify(
+              localErr instanceof Error ? localErr.message : 'Gagal memperbarui profil.',
+              'error'
+            );
+          }
+        }
       } else {
         notify(err instanceof ApiError ? err.message : 'Gagal memperbarui profil.', 'error');
       }
